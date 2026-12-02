@@ -1,0 +1,298 @@
+package server
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/AaronMachin/inout/internal/paths"
+	"github.com/AaronMachin/inout/internal/settings"
+	"github.com/AaronMachin/inout/internal/store"
+)
+
+// TestMain builds inout once and points SpawnHolder at it.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "iobin")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	bin := filepath.Join(dir, "inout")
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/AaronMachin/inout/cmd/inout").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build: %v\n%s", err, out)
+		os.Exit(1)
+	}
+	os.Setenv("INOUT_BIN", bin)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// setup gives the test its own short state and config folders (holder
+// socket paths must stay under macOS's 104 bytes) and returns the folder.
+func setup(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "io")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("INOUT_STATE_DIR", dir)
+	t.Setenv("INOUT_CONFIG_DIR", dir)
+	return dir
+}
+
+// newTabs makes a Tabs whose programs are hung up when the test ends.
+func newTabs(t *testing.T) *Tabs {
+	t.Helper()
+	ts := NewTabs(settings.Settings{Shell: "/bin/sh", Scrollback: 1000})
+	t.Cleanup(ts.CloseAll)
+	return ts
+}
+
+func eventually(t *testing.T, within time.Duration, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %v waiting for %s", within, what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitEvent reads events until one of kind for tab arrives.
+func waitEvent(t *testing.T, ts *Tabs, kind, tab string) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case e := <-ts.Events():
+			if e.Kind == kind && e.Tab == tab {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("no %q event for %s", kind, tab)
+		}
+	}
+}
+
+func saved(t *testing.T) []store.TabRecord {
+	t.Helper()
+	recs, err := store.LoadTabs(paths.Tabs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recs
+}
+
+// savedSoon checks tabs.json matches within the 1 s save window.
+func savedSoon(t *testing.T, what string, ok func([]store.TabRecord) bool) {
+	t.Helper()
+	eventually(t, time.Second, what, func() bool { return ok(saved(t)) })
+}
+
+func ids(tabs []*Tab) []string {
+	var out []string
+	for _, tab := range tabs {
+		out = append(out, tab.Record.ID)
+	}
+	return out
+}
+
+func screenHas(tab *Tab, s string) bool {
+	lines, _, _ := tab.Term.Screen()
+	return strings.Contains(strings.Join(lines, "\n"), s)
+}
+
+func TestNewRenameMoveClose(t *testing.T) {
+	setup(t)
+	ts := newTabs(t)
+	var made []*Tab
+	for range 3 {
+		tab, err := ts.New("command", "", "", []string{"sleep", "60"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitEvent(t, ts, "added", tab.Record.ID)
+		made = append(made, tab)
+	}
+	a, b, c := made[0].Record.ID, made[1].Record.ID, made[2].Record.ID
+	savedSoon(t, "three saved tabs", func(r []store.TabRecord) bool { return len(r) == 3 })
+	if got := ids(ts.List()); !reflect.DeepEqual(got, []string{a, b, c}) {
+		t.Fatalf("list order %v", got)
+	}
+	if tab := ts.Get(a); tab.Record.Name != "sleep" || tab.Record.Renamed || tab.Record.Kind != "command" {
+		t.Fatalf("new record %+v", tab.Record)
+	}
+
+	ts.Rename(b, "build")
+	waitEvent(t, ts, "changed", b)
+	savedSoon(t, "the rename", func(r []store.TabRecord) bool {
+		for _, rec := range r {
+			if rec.ID == b {
+				return rec.Name == "build" && rec.Renamed
+			}
+		}
+		return false
+	})
+
+	ts.Move(c, 0)
+	waitEvent(t, ts, "changed", c)
+	if got := ids(ts.List()); !reflect.DeepEqual(got, []string{c, a, b}) {
+		t.Fatalf("after move %v", got)
+	}
+	savedSoon(t, "the move", func(r []store.TabRecord) bool {
+		order := map[string]int{}
+		for _, rec := range r {
+			order[rec.ID] = rec.Order
+		}
+		return order[c] < order[a] && order[a] < order[b]
+	})
+
+	ts.Close(a)
+	waitEvent(t, ts, "removed", a)
+	if ts.Get(a) != nil {
+		t.Fatal("closed tab still listed")
+	}
+	savedSoon(t, "the close", func(r []store.TabRecord) bool { return len(r) == 2 })
+}
+
+func TestSavesOncePerBurst(t *testing.T) {
+	setup(t)
+	ts := newTabs(t)
+	tab, err := ts.New("command", "", "", []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedSoon(t, "the new tab", func(r []store.TabRecord) bool { return len(r) == 1 })
+	for i := range 20 {
+		ts.Rename(tab.Record.ID, "n"+strconv.Itoa(i))
+	}
+	savedSoon(t, "the last rename", func(r []store.TabRecord) bool { return r[0].Name == "n19" })
+	if ts.saves.Load() > 3 { // one for New, one for the burst, and slack for a burst split by the timer
+		t.Fatalf("%d saves for a burst of renames", ts.saves.Load())
+	}
+}
+
+func TestNewKinds(t *testing.T) {
+	dir := setup(t)
+	fakeClaude(t, dir)
+	ts := newTabs(t)
+
+	sh, err := ts.New("shell", dir, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sh.Record.Argv, []string{"/bin/sh", "-l"}) {
+		t.Fatalf("shell argv %v", sh.Record.Argv)
+	}
+
+	cl, err := ts.New("claude", dir, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cl.Record.ClaudeSession) != 36 ||
+		!reflect.DeepEqual(cl.Record.Argv, []string{"claude", "--session-id", cl.Record.ClaudeSession}) {
+		t.Fatalf("claude record %+v", cl.Record)
+	}
+	args := claudeArgs(t, dir, cl.Record.ID)
+	if args[0] != "--session-id "+cl.Record.ClaudeSession {
+		t.Fatalf("claude ran with %q", args[0])
+	}
+
+	named, err := ts.New("command", dir, "logs", []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if named.Record.Name != "logs" || !named.Record.Renamed {
+		t.Fatalf("named record %+v", named.Record)
+	}
+}
+
+func TestProgramExitRemovesTabAndExitFile(t *testing.T) {
+	setup(t)
+	ts := newTabs(t)
+	tab, err := ts.New("command", "", "", []string{"sh", "-c", "sleep 0.5; exit 3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tab.Record.ID
+	waitEvent(t, ts, "removed", id)
+	if ts.Get(id) != nil {
+		t.Fatal("tab still listed")
+	}
+	if _, err := os.Stat(paths.HolderExit(id)); !os.IsNotExist(err) {
+		t.Fatalf("exit file still there: %v", err)
+	}
+	savedSoon(t, "no tabs", func(r []store.TabRecord) bool { return len(r) == 0 })
+}
+
+func TestModesSaved(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	// Turn on the alternate screen and SGR mouse once a file appears.
+	script := `while [ ! -e go ]; do sleep 0.05; done; printf '\033[?1049h\033[?1006h'; exec sleep 60`
+	tab, err := ts.New("command", dir, "", []string{"sh", "-c", script})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 5*time.Second, "modes on the term", func() bool { return tab.Term.Modes().AltScreen })
+	savedSoon(t, "the modes", func(r []store.TabRecord) bool {
+		return len(r) == 1 && r[0].Modes.AltScreen && reflect.DeepEqual(r[0].Modes.Mouse, []int{1006})
+	})
+}
+
+// holderPID finds the holder process for tab id.
+func holderPID(t *testing.T, id string) int {
+	t.Helper()
+	out, err := exec.Command("pgrep", "-f", "hold --id "+id+" ").Output()
+	if err != nil {
+		t.Fatalf("pgrep: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.Fields(string(out))[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+func TestKilledHolderIsRestored(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	tab, err := ts.New("command", dir, "", []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tab.Record.ID
+	oldTerm := tab.Term
+	oldPID, _, _ := oldTerm.Info()
+	if err := syscall.Kill(holderPID(t, id), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 10*time.Second, "the tab to come back", func() bool {
+		got := ts.Get(id)
+		return got != nil && got.Term != oldTerm
+	})
+	got := ts.Get(id)
+	if got.Record.Kind != "shell" || !reflect.DeepEqual(got.Record.Argv, []string{"/bin/sh", "-l"}) {
+		t.Fatalf("restored record %+v", got.Record)
+	}
+	eventually(t, 5*time.Second, "a new program", func() bool {
+		pid, name, _ := got.Term.Info()
+		return pid != 0 && pid != oldPID && name == "sh"
+	})
+	savedSoon(t, "the restored shell", func(r []store.TabRecord) bool {
+		return len(r) == 1 && r[0].Kind == "shell"
+	})
+}
