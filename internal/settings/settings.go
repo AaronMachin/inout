@@ -22,7 +22,12 @@ type Settings struct {
 	Keys       map[string]string `json:"keys"`
 	Vim        bool              `json:"vim"`
 	KeyPopup   KeyPopup          `json:"keyPopup"`
+	// LineNumbers is when the gutter of relative line numbers shows beside a
+	// tab's rows: "copy" (in copy mode and while scrolled back), "always" or "off".
+	LineNumbers string `json:"lineNumbers"`
 }
+
+var lineNumbers = map[string]bool{"copy": true, "always": true, "off": true}
 
 var corners = map[string]bool{"bottom-right": true, "top-right": true, "bottom-left": true, "top-left": true}
 
@@ -32,14 +37,15 @@ func defaults() Settings {
 		shell = "/bin/zsh"
 	}
 	return Settings{
-		Prefix:     "ctrl+space",
-		Shell:      shell,
-		Scrollback: 10000,
-		View:       []string{"nvim", "-R"},
-		Edit:       []string{"nvim"},
-		Keys:       map[string]string{},
-		Vim:        true,
-		KeyPopup:   KeyPopup{Corner: "bottom-right", DelayMs: 300},
+		Prefix:      "ctrl+space",
+		Shell:       shell,
+		Scrollback:  10000,
+		View:        []string{"nvim", "-R"},
+		Edit:        []string{"nvim"},
+		Keys:        map[string]string{},
+		Vim:         true,
+		KeyPopup:    KeyPopup{Corner: "bottom-right", DelayMs: 300},
+		LineNumbers: "copy",
 	}
 }
 
@@ -66,6 +72,9 @@ func Load(path string) (Settings, error) {
 	}
 	if s.KeyPopup.DelayMs < 0 {
 		s.KeyPopup.DelayMs = def.KeyPopup.DelayMs
+	}
+	if !lineNumbers[s.LineNumbers] {
+		s.LineNumbers = def.LineNumbers
 	}
 	return s, nil
 }

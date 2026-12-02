@@ -112,15 +112,20 @@ var threeTabs = []protocol.TabInfo{
 }
 
 type harness struct {
-	t   *testing.T
-	m   *Model
-	srv *fakeServer
+	t      *testing.T
+	m      *Model
+	srv    *fakeServer
+	copied []string             // what the window wrote to the clipboard
+	rows   []protocol.PlainLine // tab a's text, history then screen, for pump
 }
 
 func start(t *testing.T, s settings.Settings, w, h int, tabs []protocol.TabInfo) *harness {
 	t.Helper()
 	h0 := &harness{t: t, srv: newFake()}
-	h0.m = New(h0.srv, Options{Settings: s, Home: "/home/me"})
+	h0.m = New(h0.srv, Options{Settings: s, Home: "/home/me", Clipboard: func(text string) error {
+		h0.copied = append(h0.copied, text)
+		return nil
+	}})
 	h0.update(tea.WindowSizeMsg{Width: w, Height: h})
 	h0.server(protocol.Message{Type: protocol.TypeTabs, Tabs: tabs})
 	return h0

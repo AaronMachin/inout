@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strconv"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -28,6 +29,8 @@ func (m *Model) strip() string {
 		return text.Render("Couldn't reach the InOut server. q to quit.")
 	}
 	switch m.mode {
+	case modeCopy:
+		return m.copyStrip(mode, text, muted, hints)
 	case modeConfirm:
 		return text.Render(m.confirm.prompt)
 	case modeRename:
@@ -46,6 +49,9 @@ func (m *Model) strip() string {
 			{"K/J", "move tab"}, {"1-9", "open"}, {"esc", "back"},
 		})
 	}
+	if m.scrolledBack() {
+		return text.Render(m.scrollHint())
+	}
 	var pairs [][2]string
 	for _, h := range m.keymap.Hints() {
 		pairs = append(pairs, [2]string{h.Key, h.Label})
@@ -62,3 +68,30 @@ func (m *Model) strip() string {
 
 // renamePrefixWidth is where the rename text starts in the strip, for the cursor.
 const renamePrefixWidth = len("Rename ")
+
+// copyStrip is the strip in copy mode: the search being typed, or the keys.
+func (m *Model) copyStrip(mode, text, muted lipgloss.Style, hints func([][2]string) string) string {
+	c := m.copy
+	if c.search != nil {
+		return text.Render("/" + c.search.Value())
+	}
+	pairs := [][2]string{
+		{"hjkl w b e f {}", "move"}, {"v V ctrl+v", "select"}, {"y", "copy"},
+		{"/ n N", "search"}, {"q", "leave"},
+	}
+	if !m.set.Vim {
+		pairs = [][2]string{
+			{"arrows", "move"}, {"shift+arrows", "select"}, {"enter", "copy"},
+			{"/", "search"}, {"esc", "leave"},
+		}
+	}
+	s := mode.Render("Copy")
+	if m.scroll.back > 0 {
+		s += " " + muted.Render("↑ "+strconv.Itoa(m.scroll.back))
+	}
+	s += "  " + hints(pairs)
+	if m.notice != "" {
+		s = text.Render(m.notice) + "  " + s
+	}
+	return s
+}

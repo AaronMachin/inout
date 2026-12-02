@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -34,7 +33,7 @@ func main() {
 	case "":
 		err = runApp()
 	case "keys":
-		err = errors.New("keys isn't built yet")
+		_, err = tea.NewProgram(app.NewKeyEcho()).Run()
 	case "version":
 		fmt.Println(version.Version)
 	case "restart":

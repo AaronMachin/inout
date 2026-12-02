@@ -21,7 +21,13 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	m.notice = ""
+	if m.scrolledBack() {
+		// Any key returns to the live screen, and still does what it does there.
+		m.toLive()
+	}
 	switch m.mode {
+	case modeCopy:
+		return m.copyKey(msg)
 	case modeConfirm:
 		switch k {
 		case "y":
@@ -126,7 +132,9 @@ func (m *Model) do(a keys.Action) tea.Cmd {
 			m.send(protocol.Message{Type: protocol.TypeShutdown})
 			return tea.Quit
 		})
-	case keys.CopyMode, keys.Palette, keys.Rail, keys.Zoom:
+	case keys.CopyMode:
+		m.startCopy()
+	case keys.Palette, keys.Rail, keys.Zoom:
 		// Built by later tasks.
 	}
 	return nil

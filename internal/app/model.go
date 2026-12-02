@@ -33,6 +33,8 @@ type Options struct {
 	Home string
 	// Notice is shown in the strip until the first key (a broken settings file).
 	Notice string
+	// Clipboard writes copied text to the clipboard; pbcopy when nil.
+	Clipboard func(string) error
 }
 
 // reconnectFor is how long the app keeps trying to reach a server that went away.
@@ -46,6 +48,7 @@ const (
 	modeTabBar              // moving through the tab bar
 	modeConfirm             // a y/n question
 	modeRename              // typing a tab's new name
+	modeCopy                // copy mode: moving through the frozen view, selecting
 )
 
 type linkState int
@@ -88,6 +91,14 @@ type Model struct {
 	pendingNew int // new tabs asked for and not yet seen, which take focus when they come
 	newSeq     int
 	notice     string
+
+	scroll      scrollback // how far the focused tab is scrolled back
+	copy        *copyMode  // copy mode, while it's on
+	gutter      int        // the line number gutter's width, as the last show allowed for
+	clipboard   func(string) error
+	reqSeq      int      // numbers history requests
+	pendingCopy *copyJob // a copy waiting for history rows
+	find        *findJob // a search waiting for history rows
 }
 
 type confirmation struct {
@@ -109,11 +120,15 @@ type (
 
 // New makes the app window around a connected server.
 func New(srv Server, o Options) *Model {
+	clipboard := o.Clipboard
+	if clipboard == nil {
+		clipboard = pbcopy
+	}
 	return &Model{
 		srv: srv, connect: o.Connect, reconnectFor: reconnectFor,
 		set: o.Settings, keymap: keys.Resolve(o.Settings), nav: keys.NewNav(o.Settings.Vim),
 		theme: theme.Default(), home: o.Home, notice: o.Notice,
-		screens: map[string]*screen{},
+		screens: map[string]*screen{}, scroll: newScrollback(""), clipboard: clipboard,
 	}
 }
 
@@ -122,6 +137,7 @@ func (m *Model) Init() tea.Cmd { return m.listen() }
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.update(msg)
 	m.scrollBar()
+	m.syncGutter()
 	return m, cmd
 }
 
@@ -129,19 +145,30 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		// The program redraws at the new size, so a frozen or scrolled view is out of date.
+		m.leaveCopy()
 		m.sendShow()
 	case tea.KeyPressMsg:
 		return m.key(msg)
+	case tea.MouseWheelMsg:
+		m.wheel(msg)
+	case tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		m.mouse(msg.(tea.MouseMsg))
 	case tea.PasteMsg:
 		switch {
 		case m.link != linkUp:
 		case m.mode == modeRename:
 			m.input.Insert(msg.Content)
+		case m.mode == modeCopy:
+			if m.copy.search != nil {
+				m.copy.search.Insert(msg.Content)
+			}
 		case m.mode == modeTabBar || m.mode == modeConfirm:
 			// Nowhere to put it: drop it and go back to the tab.
 			m.mode, m.confirm = modeTab, nil
 		default: // the tab, or the prefix pending, which the paste cancels
 			m.mode, m.popupShown = modeTab, false
+			m.toLive()
 			if m.focused != "" {
 				m.send(protocol.Message{Type: protocol.TypePaste, Tab: m.focused, Text: msg.Content})
 			}
@@ -163,6 +190,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.srv, m.link = msg.srv, linkUp
 		m.gen++
 		m.pendingNew = 0
+		m.leaveCopy()
+		m.pendingCopy = nil
 		m.screens = map[string]*screen{}
 		m.sendShow()
 		return m.listen()
@@ -205,7 +234,7 @@ func (m *Model) sendShow() {
 	show := protocol.Message{Type: protocol.TypeShow, Focused: m.focused}
 	if m.focused != "" {
 		w, h := m.tabArea()
-		show.Shown = []protocol.ShownTab{{Tab: m.focused, Cols: w, Rows: h}}
+		show.Shown = []protocol.ShownTab{{Tab: m.focused, Cols: w - m.gutter, Rows: h}}
 	}
 	m.send(show)
 }
@@ -215,6 +244,7 @@ func (m *Model) setFocus(id string) {
 		return
 	}
 	m.focused = id
+	m.leaveCopy()
 	m.sendShow()
 }
 

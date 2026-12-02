@@ -70,12 +70,16 @@ func (m *Model) fromServer(msg protocol.Message) {
 			m.screens[msg.Tab] = s
 		}
 		s.apply(msg)
-		if msg.Focused != "" {
+		if msg.Focused != "" && msg.Focused != m.focused {
 			// The server moved this window on from a tab that went.
 			m.focused = msg.Focused
+			m.leaveCopy()
 		}
+	case protocol.TypeHistory:
+		m.historyReply(msg)
 	case protocol.TypeError:
 		log.Printf("app: the server says: %s", msg.Text)
+		m.historyFailed(msg.ID)
 		m.notice = msg.Text
 		if strings.HasPrefix(msg.ID, "new-") && m.pendingNew > 0 {
 			m.pendingNew--

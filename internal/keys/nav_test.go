@@ -69,3 +69,41 @@ func TestNavVimOffLettersAreNotMoves(t *testing.T) {
 		}
 	}
 }
+
+func TestTextNavMoves(t *testing.T) {
+	n := NewTextNav(true)
+	feed(t, n, []step{
+		{"e", WordEnd, 1, true}, {"}", ParaNext, 1, true}, {"{", ParaPrev, 1, true},
+		{"H", ScreenTop, 1, true}, {"M", ScreenMiddle, 1, true}, {"L", ScreenBottom, 1, true},
+		{"3", 0, 0, false}, {"w", WordNext, 3, true},
+		{"f", 0, 0, false}, {"x", FindForward, 1, true},
+		{"2", 0, 0, false}, {"t", 0, 0, false}, {"3", TillForward, 2, true},
+		{"F", 0, 0, false}, {"g", FindBackward, 1, true},
+		{"T", 0, 0, false}, {" ", TillBackward, 1, true},
+		// esc drops a find waiting for its character.
+		{"f", 0, 0, false}, {"esc", Cancel, 1, true}, {"j", Down, 1, true},
+	})
+	n.Feed("f")
+	if !n.Pending() {
+		t.Error("f should wait for a character")
+	}
+	n.Feed("q")
+	if n.Char() != "q" {
+		t.Errorf("Char() = %q after fq", n.Char())
+	}
+}
+
+func TestTextMovesStayOutOfLists(t *testing.T) {
+	n := NewNav(true)
+	for _, k := range []string{"e", "{", "}", "H", "M", "L", "f", "t", "F", "T"} {
+		if m, _, ok := n.Feed(k); ok || n.Pending() {
+			t.Errorf("list nav: %q gave %v (pending %v)", k, m, n.Pending())
+		}
+	}
+	off := NewTextNav(false)
+	for _, k := range []string{"e", "{", "f", "H"} {
+		if m, _, ok := off.Feed(k); ok || off.Pending() {
+			t.Errorf("vim off: %q gave %v", k, m)
+		}
+	}
+}

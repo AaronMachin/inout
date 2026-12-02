@@ -25,7 +25,7 @@ func TestLoadDefaults(t *testing.T) {
 	want := Settings{
 		Prefix: "ctrl+space", Shell: "/bin/fish", Scrollback: 10000,
 		View: []string{"nvim", "-R"}, Edit: []string{"nvim"}, Keys: map[string]string{},
-		Vim: true, KeyPopup: KeyPopup{Corner: "bottom-right", DelayMs: 300},
+		Vim: true, KeyPopup: KeyPopup{Corner: "bottom-right", DelayMs: 300}, LineNumbers: "copy",
 	}
 	if !reflect.DeepEqual(s, want) {
 		t.Fatalf("got %+v", s)
@@ -78,5 +78,23 @@ func TestKeyPopupValidation(t *testing.T) {
 	s, _ = Load(write(t, `{"keyPopup":{"corner":"top-left","delayMs":0}}`))
 	if s.KeyPopup.Corner != "top-left" || s.KeyPopup.DelayMs != 0 {
 		t.Fatalf("%+v", s.KeyPopup)
+	}
+}
+
+func TestLineNumbersValidation(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"lineNumbers":"always"}`:    "always",
+		`{"lineNumbers":"off"}`:       "off",
+		`{"lineNumbers":"copy"}`:      "copy",
+		`{"lineNumbers":"sometimes"}`: "copy",
+		`{"lineNumbers":""}`:          "copy",
+	} {
+		s, err := Load(write(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.LineNumbers != want {
+			t.Errorf("%s: lineNumbers %q, want %q", body, s.LineNumbers, want)
+		}
 	}
 }

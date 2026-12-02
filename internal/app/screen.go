@@ -1,16 +1,13 @@
 package app
 
-import (
-	"strings"
-
-	"github.com/AaronMachin/inout/internal/protocol"
-)
+import "github.com/AaronMachin/inout/internal/protocol"
 
 // screen is the app's copy of one tab's screen: styled rows as the server
 // sent them, and the cursor.
 type screen struct {
-	lines  []string
-	cursor protocol.Cursor
+	lines      []string
+	cursor     protocol.Cursor
+	wantsWheel bool // the program takes wheel notches (it tracks the mouse or is full screen)
 }
 
 // apply takes a screen message: a full one replaces every row, any other
@@ -32,9 +29,5 @@ func (s *screen) apply(m protocol.Message) {
 	if m.Cursor != nil {
 		s.cursor = *m.Cursor
 	}
-}
-
-// render is the screen's first h rows.
-func (s *screen) render(h int) string {
-	return strings.Join(s.lines[:min(h, len(s.lines))], "\n")
+	s.wantsWheel = m.WantsWheel
 }
