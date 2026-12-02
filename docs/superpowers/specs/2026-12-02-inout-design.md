@@ -24,7 +24,7 @@ A looked at herdr (https://herdr.dev/tui/), a Rust terminal app for coding agent
 ## Non-goals
 
 - Supporting coding agents other than Claude Code. herdr detects 22; A only runs Claude.
-- Splitting the screen into several terminals side by side before parity. The floatterm shows one terminal at a time; two tabs side by side is on the roadmap for after A switches over.
+- Splitting the screen into several terminals side by side before parity. The floatterm shows one terminal at a time; split panes (any two or more tabs tiled on screen, arranged by dragging tabs into place or with a key and a tab picker, like a tiling window manager) are on the roadmap for after A switches over. Stage 1 shouldn't rule them out: the app works out how big each tab is shown and tells the server, rather than the server assuming one full-size tab per window.
 - Windows or Linux in the first version. A is on macOS. Nothing should rule Linux out later.
 - Sharing it with other people. It's A's own tool.
 

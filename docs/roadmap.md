@@ -52,7 +52,7 @@ Plan: `docs/superpowers/plans/2026-12-02-stage-1-terminal.md`.
 
 ## After switching over
 
-- *(new)* Two tabs side by side. One key splits the screen with the last tab you were on, for example Claude on the left and nvim on the right showing the file it offered.
+- *(new)* Split panes, like a tiling window manager. Any two or more existing tabs can share the screen. Drag a tab from the tab bar onto the screen and drop it on the half or edge you want (the drop area lights up), or press the prefix then `s`, pick a tab from a list like the palette, and choose a side with `h`/`j`/`k`/`l` or the arrows. Move between panes with the prefix then `h`/`j`/`k`/`l`, resize, swap two panes, and zoom one to the full screen and back. Taking a tab out of the layout leaves it running as a normal tab. Each pane is just a tab, so the tab bar shows which tabs are in the layout on screen.
 - *(new)* A home screen for a new window or after the last tab closes: recent sessions to resume, what's in Asks, open decisions per project, and the most used keys.
 
 ## Open Questions
