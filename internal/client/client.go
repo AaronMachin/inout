@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -109,7 +108,7 @@ func canReplace(ctx context.Context, serverBuild string) bool {
 }
 
 // Restart asks a running server to restart (every tab's program keeps
-// running) and waits for its socket to go. It reports false, having done
+// running) and waits for it to stop. It reports false, having done
 // nothing, when no server is running.
 func Restart(ctx context.Context) (bool, error) {
 	c, err := dialHello(ctx)
@@ -123,20 +122,26 @@ func Restart(ctx context.Context) (bool, error) {
 	return true, c.restartAndWait()
 }
 
-// restartAndWait sends restart and waits for the socket file to be removed.
+// restartAndWait sends restart and waits for the server to close this
+// connection, which it does only once it has let go of every tab and saved
+// them. The connection is this caller's own, so a successor server started
+// meanwhile (by a window reconnecting) can't be mistaken for the old one.
 func (c *Conn) restartAndWait() error {
 	if err := c.Send(protocol.Message{Type: protocol.TypeRestart}); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(goneWait)
+	c.nc.SetReadDeadline(time.Now().Add(goneWait))
 	for {
-		if _, err := os.Stat(paths.Socket()); errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if time.Now().After(deadline) {
+		_, err := c.dec.Next()
+		var ne net.Error
+		switch {
+		case err == nil:
+			continue // a tabs or screen message on its way out
+		case errors.As(err, &ne) && ne.Timeout():
 			return fmt.Errorf("the server didn't stop within %v", goneWait)
+		default:
+			return nil // the server closed the connection
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 }
 

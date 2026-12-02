@@ -21,8 +21,9 @@ import (
 // infoTimeout is how long Info waits for the holder to answer.
 const infoTimeout = time.Second
 
-// infoMaxAge is how long an answer from the holder is reused.
-const infoMaxAge = 2 * time.Second
+// infoMaxAge is how long an answer from the holder is reused: a little under
+// the server's 2 s refresh, so each refresh gets a fresh answer.
+const infoMaxAge = 1800 * time.Millisecond
 
 // wheelLines is how many arrow keys one wheel notch sends on the alternate screen.
 const wheelLines = 3
@@ -367,12 +368,16 @@ func (t *Term) Info() (pid int, name, cwd string) {
 	case <-t.infoCh: // a late answer to an earlier request
 	default:
 	}
+	asked := time.Now()
 	if t.conn.Send(holder.InfoRequest, nil) == nil {
 		select {
 		case p := <-t.infoCh:
 			var info holderInfo
 			if json.Unmarshal(p, &info) == nil {
-				t.info, t.infoTime = info, time.Now()
+				// Aged from when it was asked for: the holder can take most
+				// of a second to answer (it runs ps and lsof), and a refresh
+				// every 2 s should always get a fresh answer.
+				t.info, t.infoTime = info, asked
 			}
 		case <-time.After(infoTimeout):
 		}

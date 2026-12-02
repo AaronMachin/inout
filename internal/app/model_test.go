@@ -590,19 +590,12 @@ func TestFolderShortening(t *testing.T) {
 func TestReconnect(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	next := newFake()
-	var calledAfter time.Duration
-	gone := time.Now()
-	h.m.connect = func(context.Context) (Server, error) { calledAfter = time.Since(gone); return next, nil }
+	h.m.connect = func(context.Context) (Server, error) { return next, nil }
 	cmd := h.update(serverGoneMsg{gen: h.m.gen})
 	if !strings.Contains(h.plain(), "Reconnecting…") {
 		t.Fatalf("strip:\n%s", h.plain())
 	}
 	h.update(cmd())
-	// inout restart waits to see the old server's socket go; reconnecting
-	// at once would start a new server before it looked.
-	if calledAfter < reconnectPause {
-		t.Fatalf("reconnected after %v, before the %v pause", calledAfter, reconnectPause)
-	}
 	if s := next.last(t, protocol.TypeShow); s.Focused != "a" {
 		t.Fatalf("after reconnecting, show again: %+v", s)
 	}

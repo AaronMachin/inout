@@ -790,8 +790,19 @@ func TestRunningFollowsTheForegroundProgram(t *testing.T) {
 		}
 	}
 	c.mu.Unlock()
+	// Within one refresh, plus the holder's answer and some slack.
+	within := infoEvery + time.Second
 	c.typeText(id, "sleep 30\r")
+	at := time.Now()
 	c.next("the tab running sleep", running(true))
-	c.typeText(id, "\x03")
+	if took := time.Since(at); took > within {
+		t.Errorf("running took %v to show, more than %v", took, within)
+	}
+	ctrlC := protocol.Key{Code: 'c', Mod: int(uv.ModCtrl)}
+	c.send(protocol.Message{Type: protocol.TypeKey, Tab: id, Key: &ctrlC})
+	at = time.Now()
 	c.next("idle again after ctrl+c", running(false))
+	if took := time.Since(at); took > within {
+		t.Errorf("idle took %v to show, more than %v", took, within)
+	}
 }

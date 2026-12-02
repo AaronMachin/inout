@@ -339,3 +339,40 @@ func TestRestartWithNoServer(t *testing.T) {
 		t.Error("Restart started a server")
 	}
 }
+
+// TestRestartWithAWindowThatReconnectsAtOnce: a window that calls Connect
+// the moment its server goes starts a successor straight away; Restart must
+// still see its own server stop.
+func TestRestartWithAWindowThatReconnectsAtOnce(t *testing.T) {
+	for i := range 3 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			setup(t)
+			window, err := Connect(ctx(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reconnected := make(chan *Conn, 1)
+			go func() {
+				for range window.Messages() {
+				}
+				c, err := Connect(ctx(t)) // no pause
+				if err != nil {
+					t.Error(err)
+				}
+				reconnected <- c
+			}()
+			running, err := Restart(ctx(t))
+			if err != nil || !running {
+				t.Fatalf("Restart = %v, %v; want true, nil", running, err)
+			}
+			select {
+			case c := <-reconnected:
+				if c != nil {
+					c.Close()
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("the window never reconnected")
+			}
+		})
+	}
+}

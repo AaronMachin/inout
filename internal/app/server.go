@@ -28,9 +28,9 @@ func (m *Model) listen() tea.Cmd {
 }
 
 // reconnect tries to reach a server, starting one if need be, for reconnectFor.
-// reconnectPause is how long the app waits before its first reconnect.
-// inout restart checks every 20 ms for the old socket to go.
-const reconnectPause = 300 * time.Millisecond
+// reconnectBackoff is the wait before the first reconnect, doubling after
+// each failure up to reconnectBackoffMax.
+const reconnectBackoff, reconnectBackoffMax = 50 * time.Millisecond, time.Second
 
 func (m *Model) reconnect() tea.Cmd {
 	connect, wait := m.connect, m.reconnectFor
@@ -40,21 +40,21 @@ func (m *Model) reconnect() tea.Cmd {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
-		// Give whoever asked the old server to restart (inout restart, from
-		// make install) time to see its socket go before Connect starts a
-		// new one.
-		time.Sleep(reconnectPause)
+		backoff := reconnectBackoff
+		var lastErr error = context.DeadlineExceeded
 		for {
+			select {
+			case <-ctx.Done():
+				return reconnectFailedMsg{lastErr}
+			case <-time.After(backoff):
+			}
+			backoff = min(backoff*2, reconnectBackoffMax)
 			srv, err := connect(ctx)
 			if err == nil {
 				return reconnectedMsg{srv}
 			}
 			log.Printf("app: reconnecting: %v", err)
-			select {
-			case <-ctx.Done():
-				return reconnectFailedMsg{err}
-			case <-time.After(250 * time.Millisecond):
-			}
+			lastErr = err
 		}
 	}
 }
