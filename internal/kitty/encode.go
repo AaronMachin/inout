@@ -77,7 +77,6 @@ var csiFinal = map[rune]string{
 	uv.KeyHome:  "H",
 	uv.KeyF1:    "P",
 	uv.KeyF2:    "Q",
-	uv.KeyF3:    "R",
 	uv.KeyF4:    "S",
 }
 
@@ -87,6 +86,7 @@ var csiTilde = map[rune]int{
 	uv.KeyDelete: 3,
 	uv.KeyPgUp:   5,
 	uv.KeyPgDown: 6,
+	uv.KeyF3:     13,
 	uv.KeyF5:     15,
 	uv.KeyF6:     17,
 	uv.KeyF7:     18,
