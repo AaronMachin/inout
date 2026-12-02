@@ -50,6 +50,7 @@ type holder struct {
 	ring   *Ring
 	client *client
 	exited bool
+	newest uint64 // seq of the newest connection that has attached
 }
 
 type client struct {
@@ -194,25 +195,35 @@ func (h *holder) pump(done chan<- struct{}) {
 	}
 }
 
+// beforeAttach lets tests delay one connection's attach. Nil outside tests.
+var beforeAttach func(seq uint64)
+
 func (h *holder) accept(ln net.Listener) {
+	var seq uint64
 	for {
 		nc, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		go h.attach(nc)
+		seq++
+		go h.attach(nc, seq)
 	}
 }
 
-// attach makes nc the one connected server, replacing any other.
-func (h *holder) attach(nc net.Conn) {
+// attach makes nc the one connected server, replacing any other, unless a
+// connection accepted after it has already attached: then nc is closed.
+func (h *holder) attach(nc net.Conn, seq uint64) {
+	if beforeAttach != nil {
+		beforeAttach(seq)
+	}
 	c := &client{conn: nc, input: make(chan []byte, inputQueue)}
 	h.mu.Lock()
-	if h.exited {
+	if h.exited || seq < h.newest {
 		h.mu.Unlock()
 		nc.Close()
 		return
 	}
+	h.newest = seq
 	old := h.client
 	h.client = c
 	replay := h.ring.Bytes()

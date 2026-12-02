@@ -419,3 +419,33 @@ func TestSurvivesParentExit(t *testing.T) {
 	}
 	waitFor(t, func() bool { _, err := os.Stat(socket); return os.IsNotExist(err) }, "holder to stop")
 }
+
+// Ruling H: an older connection that finishes attaching after a newer one is
+// closed, and the newer one stays attached.
+func TestNewestAcceptedWins(t *testing.T) {
+	t.Cleanup(func() { beforeAttach = nil }) // runs after the holder below has stopped
+	beforeAttach = func(seq uint64) {
+		if seq == 1 {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	r := start(t, "", "sh")
+	older := make(chan error, 1)
+	go func() {
+		c, err := Dial(r.opts.Socket)
+		if err == nil {
+			c.Close()
+		}
+		older <- err
+	}()
+	time.Sleep(100 * time.Millisecond) // the first connection is accepted first
+	newer := dial(t, r.opts.Socket)
+	nextOutput(t, newer) // replay
+	if err := <-older; err == nil {
+		t.Fatal("the older connection attached after the newer one")
+	}
+	if err := newer.Send(Input, []byte("echo st''ill\r")); err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, newer, "still\r\n")
+}
