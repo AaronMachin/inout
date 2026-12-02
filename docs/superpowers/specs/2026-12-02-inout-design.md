@@ -104,6 +104,22 @@ My calls, so A's notes and habits keep working on day one:
 - **Same files.** InOut reads and writes the notes the floatterm keeps (`<folder>/.nvim/fterm/notes/`), the decisions mod's files (`~/.claude/decisions/`) and Claude Code's transcripts (`~/.claude/projects/`), in the same formats. Notes and closed sessions carry over, and the two can run side by side while InOut catches up.
 - **Same Claude hooks.** One hook command (`inout hook`) for the same events the floatterm listens to (SessionStart, UserPromptSubmit, Notification, PostToolUse, Stop, SessionEnd). It does nothing outside an InOut tab, prints the same SessionStart note telling Claude it can flag its tab, and never holds Claude up. The floatterm's hook stays installed alongside it, and each ignores the other's tabs.
 - **Same commands for Claude, new names.** `inout look`, `inout offer`, `inout tab new`, `inout goto` take the same arguments as `bin/floatterm-look`, `-offer`, `-tab` and `-goto`. The floatterm scripts forward to `inout` when they find themselves in an InOut tab, so the existing floatterm skill keeps working until it's copied into an InOut skill.
+- **An MCP server for Claude, on top of the commands.** A asked (3 December) that Claude sessions get at least what the floatterm gives them today, and drive InOut well through MCP. `inout mcp` is a stdio MCP server, registered once in Claude Code's user config (`claude mcp add inout -- inout mcp`). It finds its tab from `INOUT_TAB_ID`, and outside an InOut tab every tool says so rather than failing. It gives Claude tools rather than shell commands it has to remember. My first list:
+
+| Tool | What it does |
+| --- | --- |
+| `whoami` | This tab's id, name, project, parent tab and state |
+| `list_tabs` | Every tab with its project, parent, state and how long since it last did anything |
+| `flag` | Lights this tab up purple with a short line (what `inout look` does) |
+| `offer_file` | Offers a file (and line) to A with view, edit, copy path, don't open |
+| `new_tab` | Opens a Claude, shell or command tab, under this one by default, in a folder, with a first prompt for Claude |
+| `goto_tab` | Switches A's window to a tab |
+| `rename_tab` | Renames this tab |
+| `read_tab` | The last lines of a tab's screen and scrollback as plain text |
+| `send_to_tab` | Types text into another tab (for example, runs the tests in a shell tab and reads the result back with `read_tab`) |
+| `notes_path` | Where this tab's notes file lives |
+
+The commands stay for the hooks and scripts. Which tabs `read_tab` and `send_to_tab` may touch is A's call (see Open Questions). Which Go MCP library to use is left to the builder.
 - **Running alongside the floatterm.** InOut reads the floatterm's saved tab sets (`~/.local/share/nvim/floatterm-tabs/`) and shows any session listed there as "open in the floatterm" rather than offering to reopen it, so two Claudes don't end up in one conversation. It isn't watertight: a session the floatterm opened since its last save slips through. While both tools run, both will rewrite a shared session's summary file, which is accepted until A switches over. Asks history (`~/.local/share/nvim/floatterm-asks.json`) is read once on first start. Saved tab sets aren't carried over.
 - **Same settings, new file.** `~/.config/inout/settings.json` with the floatterm's settings that still apply (marks, Asks' hours, Claude notes model, tab icons and so on) plus the view and edit commands.
 
@@ -127,7 +143,7 @@ Scrolling back hasn't been looked into. It's either Claude redrawing in place so
 Each stage ends with something A can use. The parity list (below) says which stage each floatterm feature lands in, and `docs/roadmap.md` has the full list per stage, including what's been added since the floatterm.
 
 1. **A terminal worth living in.** Holders, server, app and socket. Tabs that keep running through closing the app, a new build or a server crash, and come back after a Mac restart. Keys reach programs correctly (Shift+Enter, Ctrl+Shift combos). Scrollback with the wheel, and a copy mode for selecting and copying text (the floatterm's `Ctrl+x`). The vertical tab bar, the key popup after the prefix, new / next / previous / go to / move / close / rename tab. Vim mode, the command palette over tabs and actions, a colour per project, rail mode and zoom. Settings file. The real look, worked out with mockups first.
-2. **Claude-aware.** `inout hook` and Claude's state per tab (needs you, working, done), the notification when one starts waiting, opening InOut goes to the tab that needs you. `inout look` (purple flag), `inout offer` (pop-up with view, edit, copy path, don't open) and Found, `inout tab new`, `inout goto`. Emoji per tab. Live Claude rows, going to what needs you, toasts, jumping between your own messages, motion, and dimming behind popups.
+2. **Claude-aware.** `inout hook` and Claude's state per tab (needs you, working, done), the notification when one starts waiting, opening InOut goes to the tab that needs you. `inout look` (purple flag), `inout offer` (pop-up with view, edit, copy path, don't open) and Found, `inout tab new`, `inout goto`, and `inout mcp` with the tools above. Emoji per tab. Live Claude rows, going to what needs you, toasts, jumping between your own messages, motion, and dimming behind popups.
 3. **Finding your way around.** Parent and child tabs, group headings and folding, the suggested parent from a `.superpowers/` folder. Marks. The palette over open tabs, actions, closed sessions (with search through transcripts) and decisions, plus decisions counts on tabs. Peek at a tab without switching.
 4. **Notes and Asks.** The notes pane per tab, Claude's record of each session written by a small Claude after each turn, the Workstreams section, adding to notes from a selection, the notes picker. Asks with their answer cards, follow-ups and closing after a set time.
 5. **Parity.** The overview of every Claude tab, the settings page, and anything from the parity list still missing. A switches over at the end of this stage.
@@ -179,3 +195,4 @@ These exist because the floatterm sits inside nvim, and A decided there's no fli
 
 - The look, worked out with mockups at the start of stage 1.
 - Where the context window figure for live Claude rows comes from (stage 2).
+- Which tabs Claude may read with `read_tab` and type into with `send_to_tab`.

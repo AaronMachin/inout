@@ -25,6 +25,7 @@ Plan: `docs/superpowers/plans/2026-12-02-stage-1-terminal.md`.
 
 - `inout hook` and Claude's state per tab (needs you, working, done). The notification when one starts waiting, and opening InOut on the tab that needs you.
 - `inout look`, `inout offer` (pop-up with view, edit, copy path, don't open) and Found. `inout tab new`, `inout goto`. Emoji per tab.
+- *(new)* `inout mcp`: an MCP server so Claude in a tab can see which tab it is, list tabs, flag itself, offer files, open and switch tabs, rename itself, read another tab's screen and type into it, and find its notes. Each tab's program already knows its tab from `INOUT_TAB_ID` from stage 1.
 - *(new)* Live Claude rows in the tab bar: how long it's been working, the last thing it did, and how full its context window is. (Where the context figure comes from needs checking first.)
 - *(new)* "Go to what needs me" (`Ctrl+Shift+g`, or the prefix then `g`): jumps to the tab that's been waiting longest. The strip shows how many are waiting.
 - *(new)* Toasts: a tab you're not on that asks something or finishes shows a small card in the top right for a few seconds, with a key to go there. Nothing dims.
@@ -54,5 +55,7 @@ Plan: `docs/superpowers/plans/2026-12-02-stage-1-terminal.md`.
 - *(new)* A home screen for a new window or after the last tab closes: recent sessions to resume, what's in Asks, open decisions per project, and the most used keys.
 
 ## Open Questions
+
+- Which tabs Claude may read and type into through `inout mcp`.
 
 - Where the context window figure for live Claude rows comes from. Claude Code's status line gets it; whether a hook or the transcript does too needs checking before stage 2 is planned.
