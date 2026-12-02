@@ -27,6 +27,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.toLive()
 	}
 	switch m.mode {
+	case modePalette:
+		return m.paletteKey(msg)
 	case modeCopy:
 		return m.copyKey(msg)
 	case modeConfirm:
@@ -59,6 +61,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		if a == keys.SendToTab {
 			m.sendKey(msg)
 			return nil
+		}
+		if a == keys.Palette {
+			return m.openPalette(k == ":")
 		}
 		return m.do(a)
 	case modeTabBar:
@@ -150,7 +155,9 @@ func (m *Model) do(a keys.Action) tea.Cmd {
 		})
 	case keys.CopyMode:
 		m.startCopy()
-	case keys.Palette, keys.Rail, keys.Zoom:
+	case keys.Palette:
+		return m.openPalette(false)
+	case keys.Rail, keys.Zoom:
 		// Built by later tasks.
 	}
 	return nil

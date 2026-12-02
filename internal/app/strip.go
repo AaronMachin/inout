@@ -39,6 +39,14 @@ func (m *Model) strip() string {
 			s += "  " + muted.Render("normal")
 		}
 		return s
+	case modePalette:
+		move := "ctrl+j/k"
+		if m.set.Vim && m.palette.input.Normal() {
+			move = "j/k"
+		}
+		return mode.Render("Palette") + "  " + hints([][2]string{
+			{move, "move"}, {"tab", "section"}, {"enter", "go"}, {"esc", "close"},
+		})
 	case modeTabBar:
 		move := "↑/↓"
 		if m.set.Vim {

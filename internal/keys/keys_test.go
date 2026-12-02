@@ -172,3 +172,17 @@ func TestEveryActionHasALabel(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyForShowsTheKeysAsTheUserHasThem(t *testing.T) {
+	s := defaults(t)
+	s.Keys = map[string]string{"new-tab": "ctrl+n", "next-tab": ""}
+	km := Resolve(s)
+	for a, want := range map[Action]string{
+		NewTab: "ctrl+n", PrevTab: "ctrl+shift+p", NextTab: "ctrl+space n", CloseTab: "ctrl+space x",
+		GoToTab(3): "ctrl+space 3", QuitAll: "ctrl+space Q", Palette: "ctrl+alt+p",
+	} {
+		if got := km.KeyFor(a); got != want {
+			t.Errorf("KeyFor(%s) = %q, want %q", a, got, want)
+		}
+	}
+}

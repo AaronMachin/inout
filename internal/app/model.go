@@ -49,6 +49,7 @@ const (
 	modeConfirm             // a y/n question
 	modeRename              // typing a tab's new name
 	modeCopy                // copy mode: moving through the frozen view, selecting
+	modePalette             // the command palette is open
 )
 
 type linkState int
@@ -100,6 +101,10 @@ type Model struct {
 	reqSeq      int      // numbers history requests
 	pendingCopy *copyJob // a copy waiting for history rows
 	find        *findJob // a search waiting for history rows
+
+	palette      *palette          // the command palette, while it's open
+	projects     map[string]string // each tab cwd's project, once looked up
+	projectAsked map[string]bool   // the cwds whose lookup has been started
 }
 
 type confirmation struct {
@@ -129,6 +134,7 @@ func New(srv Server, o Options) *Model {
 		srv: srv, connect: o.Connect, reconnectFor: reconnectFor,
 		set: o.Settings, keymap: keys.Resolve(o.Settings), nav: keys.NewNav(o.Settings.Vim),
 		theme: theme.Default(), home: o.Home, notice: o.Notice,
+		projects: map[string]string{}, projectAsked: map[string]bool{},
 		screens: map[string]*screen{}, scroll: newScrollback(""), clipboard: clipboard,
 	}
 }
@@ -138,6 +144,7 @@ func (m *Model) Init() tea.Cmd { return m.listen() }
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := m.update(msg)
 	m.scrollBar()
+	m.scrollPalette()
 	m.syncGutter()
 	return m, cmd
 }
@@ -160,6 +167,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		case m.link != linkUp:
 		case m.mode == modeRename:
 			m.input.Insert(msg.Content)
+		case m.mode == modePalette:
+			m.palette.input.Insert(msg.Content)
+			m.palette.sel = m.paletteBest(m.paletteResults())
+			return m.resolveProjects()
 		case m.mode == modeCopy:
 			if m.copy.search != nil {
 				m.copy.search.Insert(msg.Content)
@@ -199,6 +210,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case reconnectFailedMsg:
 		log.Printf("app: couldn't reach the server: %v", msg.err)
 		m.link = linkUnreachable
+	case projectMsg:
+		m.projects[msg.cwd] = msg.name
 	case popupMsg:
 		if m.mode == modePrefix && msg.seq == m.prefixSeq {
 			m.popupShown = true

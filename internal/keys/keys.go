@@ -242,6 +242,29 @@ func (km Keymap) AfterPrefix(k string) (Action, bool) {
 	return "", false
 }
 
+// KeyFor is how the palette shows a's key: its direct key if it has one
+// (as overrides leave it), else the prefix and the key after it, else "".
+func (km Keymap) KeyFor(a Action) string {
+	if i := km.indexOf(a); i >= 0 {
+		for _, k := range km.order[i].keys {
+			if km.direct[k] == a {
+				return k
+			}
+		}
+	}
+	if n := a.TabNumber(); n > 0 {
+		return km.prefix + " " + strconv.Itoa(n)
+	}
+	for _, g := range afterPrefix {
+		for _, it := range g.items {
+			if it.action == a && len(it.keys) > 0 {
+				return km.prefix + " " + it.keys[0]
+			}
+		}
+	}
+	return ""
+}
+
 // Hint is one key the strip shows, with a short label.
 type Hint struct{ Key, Label string }
 

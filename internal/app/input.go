@@ -14,7 +14,7 @@ const (
 	Cancelled
 )
 
-// Input is a one-line text field: rename now, the palette later. With vim
+// Input is a one-line text field: the rename field and the palette's query. With vim
 // on it has insert and normal modes and starts in insert; with vim off it is
 // plain editing.
 type Input struct {
@@ -40,6 +40,9 @@ func NewInput(text string, vim bool) *Input {
 func (in *Input) Value() string { return string(in.text) }
 func (in *Input) Cursor() int   { return in.pos }
 func (in *Input) Normal() bool  { return in.normal }
+
+// Pending reports whether a d or c in normal mode is waiting for its motion.
+func (in *Input) Pending() bool { return in.op != "" }
 
 // Insert puts s at the cursor (a paste). Newlines are dropped: it is one line.
 func (in *Input) Insert(s string) {

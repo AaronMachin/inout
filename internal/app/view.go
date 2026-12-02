@@ -31,6 +31,16 @@ func (m *Model) View() tea.View {
 		}
 		layers = append(layers, lipgloss.NewLayer(strings.Join(m.tabRows(tabH), "\n")).X(barW+m.gutter))
 	}
+	if m.mode == modePalette {
+		// The tab keeps updating underneath, dimmed.
+		under := lipgloss.NewCanvas(m.w, m.h)
+		under.Compose(lipgloss.NewCompositor(layers...))
+		x, y, _, _ := m.paletteRect()
+		layers = []*lipgloss.Layer{
+			lipgloss.NewLayer(dimWith(under.Render(), paletteDim, m.theme.Muted)),
+			lipgloss.NewLayer(m.paletteBox()).X(x).Y(y).Z(2),
+		}
+	}
 	layers = append(layers, lipgloss.NewLayer(fit(m.strip(), m.w)).Y(m.h-1).Z(1))
 	if m.mode == modePrefix && m.popupShown {
 		x, y, _, _ := m.popupRect()
@@ -51,6 +61,9 @@ func (m *Model) cursor(barW, tabW, tabH int) *tea.Cursor {
 	}
 	if m.mode == modeRename {
 		return tea.NewCursor(min(renamePrefixWidth+m.input.Cursor(), m.w-1), m.h-1)
+	}
+	if m.mode == modePalette {
+		return m.paletteCursor()
 	}
 	if m.mode == modeConfirm || m.mode == modeTabBar {
 		return nil
