@@ -44,6 +44,7 @@ These were decided by A on 2 December 2026.
 | Same parity, built in stages | A switches once InOut does everything the floatterm does (less what's dropped). |
 | nvim runs inside InOut | No flipping between nvim and InOut. Editors run as tabs inside it. A setting names the command used to view a file and the one used to edit it (e.g. `nvim -R` and `nvim`), so "open this file" opens a tab running that command. |
 | Name | InOut (command `inout`), chosen over "floaty" because the app no longer floats over anything. |
+| A holder per tab | Each tab's program runs in its own small process, so a new build or a server crash never stops a running Claude or command. The server, the app and later Claude workers restart around them. |
 | One set of tabs for everything | It's effectively its own terminal, so one tab bar holds every tab from every project, grouped by project. Each tab's notes live under its git root (the main checkout for a worktree), where the floatterm already keeps them. New tabs open in the folder of the tab you're in. |
 | Direct keys and a prefix | The floatterm's direct keys stay for everyday actions (new, next, previous, palette, notes). A prefix key opens the strip of next keys for every action, including the less common ones (rename, mark, put under, close). The prefix key itself is left to the builder, as long as it's one Claude and nvim don't need. |
 | nvim-to-Claude links dropped | Sending a selection, the quickfix list or a test run from nvim to Claude, Claude seeing nvim's open file, its edits opening as diffs in nvim, and `<leader>ar`. Can come back later if missed. |
@@ -61,21 +62,26 @@ These were decided by A on 2 December 2026.
 
 ## How it fits together
 
-One binary, `inout`, that runs in three ways.
+One binary, `inout`, that runs in four ways. They're separate processes so each can be restarted on its own: A decided a new build must not interrupt a Claude that's mid-task.
 
-- **The server** (`inout server`, started automatically). A background process that owns every tab: the shell or Claude process, the pseudo-terminal it runs in, and an `x/vt` emulator holding its screen and scrollback. It also holds the tab records (name, emoji, parent, mark, notes id, Claude's state, what it's offered you) and saves them. Closing or crashing the app leaves it running, so nothing is lost.
+- **A holder per tab** (`inout hold`, started by the server). A tiny process that runs the tab's program in a pseudo-terminal and keeps its last 8 MB of output. It listens on its own socket and takes one connection from the server at a time: on connect it sends the output it's kept, then streams new output, and it passes keys and size changes to the program. When the program exits it records the exit code and stops. Holders know nothing about tabs, screens or Claude, so they rarely change, and they keep running whatever happens to the server or the app.
+- **The server** (`inout server`, started automatically). Owns everything else about the tabs: an `x/vt` emulator per tab holding its screen and scrollback (rebuilt from the holder's kept output whenever the server starts), the tab records (name, emoji, parent, mark, notes id, Claude's state, what it's offered you), saving them, and serving app windows. It can restart at any time, for a new build or after a crash, and reconnects to every holder.
 - **The app** (`inout` with no arguments). The full-screen Bubble Tea program A looks at. It connects to the server, draws the tab bar, the active tab's terminal, the notes pane, the palette and the key strip, and sends keys, pastes and mouse events to the server for the active tab. Several can attach at once (two Warp windows, say).
 - **The commands** (`inout look`, `inout offer`, `inout tab`, `inout goto`, `inout notes-path`, `inout hook`). What Claude and the Claude Code hooks run. Each talks to the server and exits. Each tab's processes get `INOUT_TAB_ID` and `INOUT_SOCKET` in their environment, the way floatterm tabs get `FLOATTERM_TAB_ID` and `NVIM`.
 
-The server and the other two talk over a Unix socket (`~/.config/inout/inout.sock`) with one JSON message per line. My call; a builder can pick a different format if it's simpler.
+Claude features added in later stages that run on their own (the small Claude that writes each session's notes, Asks' bookkeeping) are separate worker processes the server starts and can restart, not part of the server.
+
+The server and the app and commands talk over a Unix socket (`~/.config/inout/inout.sock`) with one JSON message per line. My call; a builder can pick a different format if it's simpler.
 
 How the app gets each tab's screen from the server is left to the builder. The simplest thing that works is the server sending the active tab's rendered lines on each change, with only the lines that changed sent after the first. A large Claude answer streaming in has to stay smooth.
 
-### After a restart or an upgrade
+### After an upgrade or a crash
 
-The server stops when the Mac restarts, and when a new build of InOut replaces it. The server saves the tab records as they change, and on start it reopens them. Claude tabs resume their conversation (`claude --resume <session id>`) in their folder, and shell tabs come back as fresh shells in their folder, with nothing re-run. No locks between several nvims are needed, because there's one server.
+A new build replaces the server and the app. The holders keep running, so every program carries on, a Claude mid-task included. The new server reconnects to each holder and replays its kept output into a fresh emulator to rebuild the screen. The server also saves each tab's terminal modes (the kitty keyboard flags, mouse reporting, alternate screen) with its record and sets them before replaying, so a mode set long ago still holds. Scrollback older than the holder's 8 MB is lost when the server restarts. A holder started by an older build keeps running with its old code until its tab closes, so the holder's own protocol carries a version and changes rarely.
 
-My call: an upgrade restarts everything this way. A shell's screen and history are lost and Claude tabs resume. Handing live terminals over to the new server is a sizeable piece of work, and it's not worth it for one person's tool. Since every new build restarts the server, restore is built in stage 1, not left to the end.
+### After the Mac restarts
+
+Holders stop too. The server saves the tab records as they change, and on start it reopens any tab whose holder is gone. Claude tabs resume their conversation (`claude --resume <session id>`) in their folder, and shell tabs come back as fresh shells in their folder, with nothing re-run. No locks between several nvims are needed, because there's one server. Restore is built in stage 1.
 
 ### Several windows
 
@@ -117,7 +123,7 @@ Scrolling back hasn't been looked into. It's either Claude redrawing in place so
 
 Each stage ends with something A can use. The parity list (below) says which stage each floatterm feature lands in.
 
-1. **A terminal worth living in.** Server, app and socket. Tabs that survive closing the app, and come back after a restart or upgrade. Keys reach programs correctly (Shift+Enter, Ctrl+Shift combos). Scrollback with the wheel, and a copy mode for selecting and copying text (the floatterm's `Ctrl+x`). The vertical tab bar, the strip of next keys after the prefix, new / next / previous / go to / move / close / rename tab. Settings file. The real look, worked out with mockups first.
+1. **A terminal worth living in.** Holders, server, app and socket. Tabs that keep running through closing the app, a new build or a server crash, and come back after a Mac restart. Keys reach programs correctly (Shift+Enter, Ctrl+Shift combos). Scrollback with the wheel, and a copy mode for selecting and copying text (the floatterm's `Ctrl+x`). The vertical tab bar, the strip of next keys after the prefix, new / next / previous / go to / move / close / rename tab. Settings file. The real look, worked out with mockups first.
 2. **Claude-aware.** `inout hook` and Claude's state per tab (needs you, working, done), the notification when one starts waiting, opening InOut goes to the tab that needs you. `inout look` (purple flag), `inout offer` (pop-up with view, edit, copy path, don't open) and Found, `inout tab new`, `inout goto`. Emoji per tab.
 3. **Finding your way around.** Parent and child tabs, group headings and folding, the suggested parent from a `.superpowers/` folder. Marks. The palette over open tabs, actions, closed sessions (with search through transcripts) and decisions, plus decisions counts on tabs.
 4. **Notes and Asks.** The notes pane per tab, Claude's record of each session written by a small Claude after each turn, the Workstreams section, adding to notes from a selection, the notes picker. Asks with their answer cards, follow-ups and closing after a set time.
