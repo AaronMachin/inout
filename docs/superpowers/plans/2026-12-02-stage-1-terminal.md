@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-02-inout-design.md` (stage 1, plus "How it fits together", "After an upgrade or a crash", "After the Mac restarts", "Several windows" and "What the test app showed").
 
-**Reference:** the throwaway test app at `/private/tmp/claude-501/-Users-aaronmachin-controlplane-control-plane/bbe56139-fcc1-4199-90ae-7e7c1cb64f1a/scratchpad/spike/main.go` shows working wiring for pty + `x/vt` + Bubble Tea v2 (`uv.KeyPressEvent(msg)` conversion, `tea.NewCursor`). It may be gone by the time you read this; nothing depends on it. The look mockup is at https://claude.ai/artifact/UdhShd3SY9D2d6bo4HipVV (Task 13). Its boards for the ideas added on 3 December are "Live Claude rows, project colours, key popup", "Palette: dimmed behind, with peek" and "Rail mode and a toast"; only their stage 1 parts are built here. The roadmap is `docs/roadmap.md`.
+**Reference:** the throwaway test app at `/private/tmp/claude-501/-Users-aaronmachin-controlplane-control-plane/bbe56139-fcc1-4199-90ae-7e7c1cb64f1a/scratchpad/spike/main.go` shows working wiring for pty + `x/vt` + Bubble Tea v2 (`uv.KeyPressEvent(msg)` conversion, `tea.NewCursor`). It may be gone by the time you read this; nothing depends on it. The look mockup is at https://claude.ai/artifact/UdhShd3SY9D2d6bo4HipVV (Task 14). Its boards for the ideas added on 3 December are "Live Claude rows, project colours, key popup", "Palette: dimmed behind, with peek" and "Rail mode and a toast"; only their stage 1 parts are built here. The roadmap is `docs/roadmap.md`.
 
 ## Global Constraints
 
@@ -352,7 +352,7 @@ The one part that never restarts while its tab is open, so keep it small (aim un
   - `keys.Nav`: one way of moving that every list and mode uses (tab bar mode, the palette, copy mode, confirmations, and later popups). `type Move int` with `Up`, `Down`, `Left`, `Right`, `Top`, `Bottom`, `HalfPageUp`, `HalfPageDown`, `WordNext`, `WordPrev`, `LineStart`, `LineEnd`, `Search`, `SearchNext`, `SearchPrev`, `Accept`, `Cancel`, `Command`. `func NewNav(vim bool) *Nav`, `func (*Nav) Feed(k string) (m Move, count int, ok bool)`. Always: arrows, `pgup`/`pgdown`, `home`/`end`, `enter` Accept, `esc` Cancel, `ctrl+n`/`ctrl+p` Down/Up. Vim on adds `h/j/k/l`, `gg` (two keys, so `Feed("g")` returns `ok=false` and waits) / `G`, `ctrl+u`/`ctrl+d`, `w`/`b`, `0`/`$`, `/`, `n`/`N`, `:` Command, and counts (`3j` gives Down with count 3). Vim off: those letters are not moves, so they can be typed into a filter.
   - Keys typed while a tab's screen has focus always go to the tab's program, vim mode or not. `Nav` only applies inside InOut's own lists and modes.
   - Tab bar mode (`ctrl+shift+b` or prefix `b`): moves through `Nav` (so `j`/`k` with vim on, arrows always), `Enter` opens it, `x` closes (asks "Close <name>? y/n" first when something is running), `r` renames, `K`/`J` move it, `1`-`9` open, `Esc` back to the tab. The strip lists these while in the mode.
-  - `theme.Theme` holds every colour and border as named tokens (`Accent`, `Muted`, `Text`, `Surface`, `Selected`, `Border`); every view takes styles from it. Placeholder values from the test app until Task 13.
+  - `theme.Theme` holds every colour and border as named tokens (`Accent`, `Muted`, `Text`, `Surface`, `Selected`, `Border`); every view takes styles from it. Placeholder values from the test app until Task 14.
   - Layout: tab bar 26 columns plus a 2-column border on the left when the window is at least 60 columns wide; tab area per `layout.TabArea`; one strip row at the bottom.
   - Each tab in the bar is two lines: `<number>  <name>`, then the folder (`~` for `$HOME`, shortened from the left to fit) and `running` / `idle` for a shell. The bar scrolls to keep the selection in view.
   - Empty state (no tabs): the tab area says "No tabs. Ctrl+t for a new tab, or <prefix> c for Claude."
@@ -449,7 +449,33 @@ The one part that never restarts while its tab is open, so keep it small (aim un
 
 ---
 
-### Task 13: The look
+### Task 13: The floating terminal
+
+A asked for this on 3 December: a key (`Ctrl+\`) that opens a floating terminal over the current tab for quick commands, one per tab, with its own row of tabs to switch between them, following the tab you're on. The canvas board "Floating terminal (Ctrl+\)" shows it.
+
+**Files:**
+- Create: `internal/app/float.go`
+- Modify: `internal/server/tabs.go` (float tabs), `internal/protocol/protocol.go`, `internal/keys/keys.go`, `internal/app/model.go`, `internal/app/tabbar.go`
+- Test: `internal/app/float_test.go`, `internal/server/tabs_test.go`
+
+**Interfaces:**
+- Consumes: `Tabs.New` (Task 6), the `show` message (Ruling D in the ledger: the client tells the server which tabs it shows and at what size), `Dim` is not used here.
+- Produces:
+  - `TabRecord.FloatOf string`: set on a floating terminal's record to the id of the tab it belongs to. A tab has at most one. Float tabs are kind `"shell"`, start in their owner's current working folder, are saved and restored like any tab, and close when their owner closes. `tabs` messages include them with `floatOf` set; the tab bar never lists them, and marks a tab that has one with `⌗`.
+  - `new` gains `floatOf` (the server makes the owner's float, or returns the existing one's id).
+  - Action `float` (direct `ctrl+\`, prefix `\`; label "Floating terminal"). Pressing it with no float showing: shows the current tab's float, creating it on first use. Pressing it while the float shows: hides it (its shell keeps running). The prefix then `ctrl+\` sends a real `ctrl+\` to whichever terminal has focus.
+  - While shown: a box over the tab area, inset 8% from the left, right and top and 10% from the bottom, nothing dimmed behind. Its top row lists every float, one per owner (`⌗ <owner number> <owner name>`), the shown one highlighted; its bottom row shows `ctrl+\ hide`. Keys go to the float's program. `ctrl+shift+n` / `ctrl+shift+p` move between floats inside it (and the main tab underneath follows to that float's owner). Changing the main tab any other way while the float shows switches to the new tab's float, creating it if needed.
+  - The app sends `show` with two entries while the float shows: the main tab at its size and the float at the box's inner size, focused on the float.
+
+- [ ] **Step 1: Write the failing tests** - server: `new` with `floatOf` creates one float and a second call returns the same id; closing the owner closes its float; floats survive `Start` like any tab. App: `ctrl+\` with a fake server sends `new` with `floatOf`, then `show` with two entries; `ctrl+\` again hides it and sends `show` with one; `ctrl+shift+n` inside the float moves to the next owner's float and the main tab follows; the tab bar doesn't list floats and shows `⌗` on their owners; prefix then `ctrl+\` sends `key` ctrl+\ to the focused terminal; at 40×8 the float view fits.
+- [ ] **Step 2: Run to fail** - `go test ./internal/app/... ./internal/server/...`
+- [ ] **Step 3: Implement**
+- [ ] **Step 4: Run to pass** - `go test -race ./...`
+- [ ] **Step 5: Commit** - `git commit -m "Add a floating terminal per tab on Ctrl+\\"`
+
+---
+
+### Task 14: The look
 
 Starts once A has finished editing the mockup at https://claude.ai/artifact/UdhShd3SY9D2d6bo4HipVV and it's been read back.
 
@@ -457,7 +483,7 @@ Starts once A has finished editing the mockup at https://claude.ai/artifact/UdhS
 - Modify: `internal/theme/theme.go`, `internal/app/tabbar.go`, `internal/app/strip.go`
 - Test: `internal/app/model_test.go` (golden views)
 
-- [ ] **Step 1: Write golden-view tests** for the agreed mockup at 120×30 (tab bar with 4 tabs in two projects, one selected; the key popup in the bottom-right corner; the palette over a dimmed screen; rail mode; copy mode strip), stored under `internal/app/testdata/`.
+- [ ] **Step 1: Write golden-view tests** for the agreed mockup at 120×30 (tab bar with 4 tabs in two projects, one selected; the key popup in the bottom-right corner; the palette over a dimmed screen; rail mode; the floating terminal; copy mode strip), stored under `internal/app/testdata/`.
 - [ ] **Step 2: Run to fail**
 - [ ] **Step 3: Apply the agreed tokens and layout** (stage 1 parts only: what later stages add, such as states, groups and the summary box, waits for them)
 - [ ] **Step 4: Run to pass** - `go test ./...`
@@ -465,12 +491,12 @@ Starts once A has finished editing the mockup at https://claude.ai/artifact/UdhS
 
 ---
 
-### Task 14: README and build
+### Task 15: README and build
 
 **Files:**
 - Create: `README.md`, `Makefile`
 
-- [ ] **Step 1: Write the README** in A's shared-document voice: what InOut is (one sentence), install (`make install` copies to `~/.local/bin/inout`, then `inout restart`), the direct keys, the prefix and its keys, the key popup and its setting, vim mode (on by default, and how to turn it off), the palette, rail and zoom, copy mode keys, where settings and state live, `inout keys`, and that the floatterm is the reference for what's coming.
+- [ ] **Step 1: Write the README** in A's shared-document voice: what InOut is (one sentence), install (`make install` copies to `~/.local/bin/inout`, then `inout restart`), the direct keys, the prefix and its keys, the key popup and its setting, vim mode (on by default, and how to turn it off), the palette, rail and zoom, the floating terminal, copy mode keys, where settings and state live, `inout keys`, and that the floatterm is the reference for what's coming.
 - [ ] **Step 2: `Makefile`** targets `build` (with the version ldflag), `install`, `test` (`go test -race ./...`), `lint` (`go vet ./...`).
 - [ ] **Step 3: Run `make test lint`** - Expected: PASS, no vet findings.
 - [ ] **Step 4: Commit** - `git commit -m "Add the README and Makefile"`
