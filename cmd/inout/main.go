@@ -39,6 +39,7 @@ func hold(args []string) error {
 	cols := fs.Int("cols", 80, "columns")
 	rows := fs.Int("rows", 24, "rows")
 	cwd := fs.String("cwd", "", "working folder")
+	serverSocket := fs.String("server-socket", paths.Socket(), "server socket, given to the program as INOUT_SOCKET")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -56,6 +57,6 @@ func hold(args []string) error {
 	return holder.Run(holder.Options{
 		ID: *id, Argv: fs.Args(), Cwd: *cwd, Env: os.Environ(),
 		Cols: *cols, Rows: *rows,
-		Socket: socket, ExitFile: paths.HolderExit(*id),
+		Socket: socket, ServerSocket: *serverSocket, ExitFile: paths.HolderExit(*id),
 	})
 }

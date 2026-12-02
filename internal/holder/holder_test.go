@@ -23,8 +23,11 @@ func shortDir(t *testing.T) string {
 	return d
 }
 
+// baseEnv is what a server would pass, including values inherited from a
+// parent tab that the holder must replace.
 func baseEnv(home string) []string {
-	return []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + home}
+	return []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + home,
+		"INOUT_TAB_ID=parent-tab", "INOUT_SOCKET=/parent/inout.sock"}
 }
 
 type running struct {
@@ -42,7 +45,8 @@ func start(t *testing.T, cwd string, argv ...string) *running {
 	}
 	o := Options{
 		ID: "t1", Argv: argv, Cwd: cwd, Env: baseEnv(dir), Cols: 80, Rows: 24,
-		Socket: filepath.Join(dir, "h.sock"), ExitFile: filepath.Join(dir, "h.exit"),
+		Socket: filepath.Join(dir, "h.sock"), ServerSocket: filepath.Join(dir, "server.sock"),
+		ExitFile: filepath.Join(dir, "h.exit"),
 	}
 	r := &running{opts: o, finished: make(chan struct{})}
 	go func() { r.err = Run(o); close(r.finished) }()
@@ -185,14 +189,15 @@ func TestInputAndResize(t *testing.T) {
 }
 
 func TestProgramEnvironment(t *testing.T) {
-	r := start(t, "", "sh", "-c", `echo "[$TERM][$COLORTERM][$HOME]"; sleep 5`)
+	r := start(t, "", "sh", "-c", `echo "[$TERM][$COLORTERM][$HOME][$INOUT_TAB_ID][$INOUT_SOCKET]"; sleep 5`)
 	c := dial(t, r.opts.Socket)
-	readUntil(t, c, "[xterm-256color][truecolor]["+filepath.Dir(r.opts.Socket)+"]")
+	readUntil(t, c, "[xterm-256color][truecolor]["+filepath.Dir(r.opts.Socket)+"][t1]["+r.opts.ServerSocket+"]")
 }
 
 func TestProgramEnvironmentRules(t *testing.T) {
-	got := programEnv([]string{"TERM=dumb", "NVIM=/tmp/n", "FLOATTERM_TAB_ID=3", "COLORTERM=no", "KEEP=1", "INOUT_TAB_ID=t1"})
-	want := []string{"KEEP=1", "INOUT_TAB_ID=t1", "TERM=xterm-256color", "COLORTERM=truecolor"}
+	got := programEnv([]string{"TERM=dumb", "NVIM=/tmp/n", "INOUT_SOCKET=/old.sock", "FLOATTERM_TAB_ID=3",
+		"COLORTERM=no", "KEEP=1", "INOUT_TAB_ID=parent"}, "t2", "/s/inout.sock")
+	want := []string{"KEEP=1", "TERM=xterm-256color", "COLORTERM=truecolor", "INOUT_TAB_ID=t2", "INOUT_SOCKET=/s/inout.sock"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -267,6 +272,32 @@ func TestInfo(t *testing.T) {
 	dir := shortDir(t)
 	r := start(t, dir, "sh")
 	c := dial(t, r.opts.Socket)
+	want, _ := filepath.EvalSymlinks(dir)
+	info := requestInfo(t, c)
+	if info.Name != "sh" || info.Cwd != want || info.PID != c.Hello().PID {
+		t.Fatalf("info %+v, want sh in %s", info, want)
+	}
+	// The foreground process, not the shell, once the shell runs something.
+	if err := c.Send(Input, []byte("sleep 30\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		info = requestInfo(t, c)
+		return info.Name == "sleep"
+	}, "sleep to be in the foreground")
+	if info.Cwd != want || info.PID == c.Hello().PID {
+		t.Fatalf("info %+v, want sleep's own process group in %s", info, want)
+	}
+}
+
+type infoReply struct {
+	PID  int    `json:"pid"`
+	Name string `json:"name"`
+	Cwd  string `json:"cwd"`
+}
+
+func requestInfo(t *testing.T, c *Conn) infoReply {
+	t.Helper()
 	if err := c.Send(InfoRequest, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -274,21 +305,81 @@ func TestInfo(t *testing.T) {
 		if f.Type != Info {
 			continue
 		}
-		var info struct {
-			PID  int    `json:"pid"`
-			Name string `json:"name"`
-			Cwd  string `json:"cwd"`
-		}
+		var info infoReply
 		if err := json.Unmarshal(f.Payload, &info); err != nil {
 			t.Fatal(err)
 		}
-		want, _ := filepath.EvalSymlinks(dir)
-		if info.Name != "sh" || info.Cwd != want || info.PID == 0 {
-			t.Fatalf("info %+v, want sh in %s", info, want)
-		}
-		return
+		return info
 	}
 	t.Fatal("no Info frame")
+	return infoReply{}
+}
+
+// A server that stays connected but stops reading must not freeze the program.
+func TestStuckServerIsDropped(t *testing.T) {
+	old := sendTimeout
+	sendTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { sendTimeout = old })
+	dir := shortDir(t)
+	big := bytes.Repeat([]byte("0123456789abcdefghijklmnopqrstuvwxyz"), 5*1024*1024/36+1)[:5*1024*1024]
+	if err := os.WriteFile(filepath.Join(dir, "big"), big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := start(t, dir, "sh", "-c", "sleep 0.3; cat big; touch done; sleep 30")
+	dial(t, r.opts.Socket) // never reads Frames()
+	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(dir, "done")); return err == nil }, "cat to finish")
+	c := dial(t, r.opts.Socket)
+	if got := nextOutput(t, c); !bytes.Equal(got, big) {
+		t.Fatalf("replay is %d bytes, want all %d", len(got), len(big))
+	}
+}
+
+// A program that stops reading input must not hold up Close.
+func TestCloseWhileInputIsStuck(t *testing.T) {
+	dir := shortDir(t)
+	r := start(t, dir, "sh", "-c", "stty raw -echo; touch ready; sleep 30")
+	c := dial(t, r.opts.Socket)
+	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil }, "raw mode")
+	chunk := bytes.Repeat([]byte("x"), 64<<10)
+	for range 200 {
+		if err := c.Send(Input, chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Send(Close, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("program was not hung up within 2 s")
+	}
+}
+
+func TestRefusesLiveSocket(t *testing.T) {
+	r := start(t, "", "sh", "-c", "echo first; sleep 5")
+	o := r.opts
+	o.ExitFile = o.ExitFile + "2"
+	if err := Run(o); err == nil {
+		t.Fatal("a second holder started on a live socket")
+	}
+	c := dial(t, r.opts.Socket)
+	readUntil(t, c, "first")
+}
+
+func TestStartFailureWritesExitFile(t *testing.T) {
+	dir := shortDir(t)
+	o := Options{ID: "t1", Argv: []string{"/nonexistent/program"}, Cwd: dir, Env: baseEnv(dir),
+		Socket: filepath.Join(dir, "h.sock"), ExitFile: filepath.Join(dir, "h.exit")}
+	if err := Run(o); err == nil {
+		t.Fatal("expected an error")
+	}
+	if b, _ := os.ReadFile(o.ExitFile); strings.TrimSpace(string(b)) != `{"code":127}` {
+		t.Fatalf("exit file is %q", b)
+	}
+	if _, err := os.Stat(o.Socket); !os.IsNotExist(err) {
+		t.Fatalf("socket still there: %v", err)
+	}
 }
 
 func TestSurvivesParentExit(t *testing.T) {

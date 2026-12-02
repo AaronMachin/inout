@@ -3,6 +3,8 @@ package holder
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -20,15 +22,23 @@ import (
 // ringSize is how much recent output a holder keeps for replay.
 const ringSize = 8 << 20
 
+// inputQueue is how many Input frames wait for the program before more are dropped.
+const inputQueue = 64
+
+// sendTimeout is how long one write to a server may take before the holder
+// drops that server. What it missed is in the ring for the next replay.
+var sendTimeout = 10 * time.Second
+
 // Options says what a holder runs and where it listens.
 type Options struct {
-	ID         string
-	Argv       []string
-	Cwd        string
-	Env        []string // base environment; TERM/COLORTERM rules are applied on top
-	Cols, Rows int
-	Socket     string
-	ExitFile   string
+	ID           string
+	Argv         []string
+	Cwd          string
+	Env          []string // base environment; programEnv's rules are applied on top
+	Cols, Rows   int
+	Socket       string // where this holder listens
+	ServerSocket string // the server's socket, given to the program as INOUT_SOCKET
+	ExitFile     string
 }
 
 type holder struct {
@@ -43,27 +53,37 @@ type holder struct {
 }
 
 type client struct {
-	conn net.Conn
-	wmu  sync.Mutex // keeps the replay ahead of live output
+	conn  net.Conn
+	wmu   sync.Mutex  // keeps the replay ahead of live output
+	input chan []byte // Input frames waiting to be written to the pty
 }
 
+// send writes one frame, giving up after sendTimeout.
 func (c *client) send(t byte, p []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	return c.write(t, p)
+}
+
+// write is send without the lock, for callers that already hold wmu.
+func (c *client) write(t byte, p []byte) error {
+	c.conn.SetWriteDeadline(time.Now().Add(sendTimeout))
 	return WriteFrame(c.conn, t, p)
 }
 
-// programEnv drops what the program must not inherit and sets the terminal type.
-func programEnv(base []string) []string {
-	out := make([]string, 0, len(base)+2)
+// programEnv drops what the program must not inherit, then sets the terminal
+// type and which tab and server the program belongs to.
+func programEnv(base []string, id, serverSocket string) []string {
+	out := make([]string, 0, len(base)+4)
 	for _, kv := range base {
 		switch k, _, _ := strings.Cut(kv, "="); k {
-		case "TERM", "COLORTERM", "FLOATTERM_TAB_ID", "NVIM":
+		case "TERM", "COLORTERM", "FLOATTERM_TAB_ID", "NVIM", "INOUT_TAB_ID", "INOUT_SOCKET":
 			continue
 		}
 		out = append(out, kv)
 	}
-	return append(out, "TERM=xterm-256color", "COLORTERM=truecolor")
+	return append(out, "TERM=xterm-256color", "COLORTERM=truecolor",
+		"INOUT_TAB_ID="+id, "INOUT_SOCKET="+serverSocket)
 }
 
 // Run starts the program in a pty, serves it on o.Socket and returns once the
@@ -75,6 +95,11 @@ func Run(o Options) error {
 	if o.Cols <= 0 || o.Rows <= 0 {
 		o.Cols, o.Rows = 80, 24
 	}
+	// A socket that answers belongs to a live holder; replacing it would orphan that tab.
+	if nc, err := net.DialTimeout("unix", o.Socket, time.Second); err == nil {
+		nc.Close()
+		return fmt.Errorf("a holder is already serving %s", o.Socket)
+	}
 	os.Remove(o.Socket)
 	ln, err := net.Listen("unix", o.Socket)
 	if err != nil {
@@ -85,9 +110,10 @@ func Run(o Options) error {
 
 	cmd := exec.Command(o.Argv[0], o.Argv[1:]...)
 	cmd.Dir = o.Cwd
-	cmd.Env = programEnv(o.Env)
+	cmd.Env = programEnv(o.Env, o.ID, o.ServerSocket)
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(o.Cols), Rows: uint16(o.Rows)})
 	if err != nil {
+		writeExitFile(o.ExitFile, []byte(`{"code":127}`)) // as a shell reports a program it can't run
 		return err
 	}
 	defer ptmx.Close()
@@ -117,7 +143,6 @@ func Run(o Options) error {
 	h.client = nil
 	h.mu.Unlock()
 	if c != nil {
-		c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second)) // a stuck server must not keep us alive
 		c.send(Exit, result)
 		c.conn.Close()
 	}
@@ -147,7 +172,8 @@ func writeExitFile(path string, data []byte) error {
 }
 
 // pump drains the pty whether or not a server is connected, so the program
-// never blocks on a full pty. A connected server that reads slowly does slow it.
+// never blocks on a full pty. A server that reads slowly slows the program,
+// and one that stops reading for sendTimeout is dropped.
 func (h *holder) pump(done chan<- struct{}) {
 	defer close(done)
 	buf := make([]byte, 32<<10)
@@ -174,13 +200,13 @@ func (h *holder) accept(ln net.Listener) {
 		if err != nil {
 			return
 		}
-		h.attach(nc)
+		go h.attach(nc)
 	}
 }
 
 // attach makes nc the one connected server, replacing any other.
 func (h *holder) attach(nc net.Conn) {
-	c := &client{conn: nc}
+	c := &client{conn: nc, input: make(chan []byte, inputQueue)}
 	h.mu.Lock()
 	if h.exited {
 		h.mu.Unlock()
@@ -195,9 +221,9 @@ func (h *holder) attach(nc net.Conn) {
 	if old != nil {
 		old.conn.Close()
 	}
-	err := WriteFrame(nc, Hello, h.hello)
+	err := c.write(Hello, h.hello)
 	if err == nil {
-		err = WriteFrame(nc, Output, replay)
+		err = c.write(Output, replay)
 	}
 	c.wmu.Unlock()
 	if err != nil {
@@ -217,7 +243,15 @@ func (h *holder) drop(c *client) {
 }
 
 // serve handles what one server sends; unknown frame types are ignored.
+// Input goes through a queue so a program that stops reading can't hold up
+// Close, Resize or InfoRequest.
 func (h *holder) serve(c *client) {
+	go func() {
+		for p := range c.input {
+			h.ptmx.Write(p)
+		}
+	}()
+	defer close(c.input)
 	defer h.drop(c)
 	for {
 		t, p, err := ReadFrame(c.conn)
@@ -226,7 +260,11 @@ func (h *holder) serve(c *client) {
 		}
 		switch t {
 		case Input:
-			h.ptmx.Write(p)
+			select {
+			case c.input <- p:
+			default:
+				log.Printf("holder: the program is not reading input, dropped %d bytes", len(p))
+			}
 		case Resize:
 			var sz struct {
 				Cols int `json:"cols"`
