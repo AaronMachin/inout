@@ -438,13 +438,20 @@ func (ts *Tabs) refreshInfo(id string, tm *term.Term) {
 }
 
 // exited drops a tab whose program has exited, with its exit file and log.
-func (ts *Tabs) exited(id string) {
+func (ts *Tabs) exited(id string) { ts.drop(id, false) }
+
+// drop unlists a tab and deletes its exit file, and its log unless keepLog
+// (a program that failed to start: the log says why, and the next Start
+// prunes it).
+func (ts *Tabs) drop(id string, keepLog bool) {
 	ts.mu.Lock()
 	e := ts.tabs[id]
 	delete(ts.tabs, id)
 	ts.mu.Unlock()
 	os.Remove(paths.HolderExit(id))
-	os.Remove(paths.HolderLog(id))
+	if !keepLog {
+		os.Remove(paths.HolderLog(id))
+	}
 	if e == nil {
 		return
 	}
@@ -490,11 +497,12 @@ func (ts *Tabs) reconnect(id string, old *term.Term) (*term.Term, bool) {
 	case errors.Is(err, errUnreachable):
 		ts.holdAside(id, err)
 		return nil, false
-	case err != nil:
-		if !errors.Is(err, errGone) {
-			log.Printf("server: tab %s lost its holder and can't be restored: %v", id, err)
-		}
+	case err == errGone: // its program exited while the connection was down
 		ts.exited(id)
+		return nil, false
+	case err != nil:
+		log.Printf("server: tab %s lost its holder and can't be restored: %v", id, err)
+		ts.drop(id, true)
 		return nil, false
 	}
 	ts.mu.Lock()

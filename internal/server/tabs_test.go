@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -351,4 +354,56 @@ func TestEventQueueDropsTabsTheReaderNeverSaw(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("pending %v", got)
 	}
+}
+
+// logBuffer collects what the package logs, safely across goroutines.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestFailedRestoreKeepsItsLog(t *testing.T) {
+	dir := setup(t)
+	logs := &logBuffer{}
+	log.SetOutput(logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	// The tab comes back as a shell after its holder dies, and this shell can't be run.
+	ts := NewTabs(settings.Settings{Shell: filepath.Join(dir, "no-such-shell"), Scrollback: 1000})
+	t.Cleanup(ts.CloseAll)
+	tab, err := ts.New("command", dir, "", []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tab.Record.ID
+	if err := syscall.Kill(holderPID(t, id), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, ts, "removed", id)
+	logPath := paths.HolderLog(id)
+	b, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("the holder log of the failed restore is gone: %v", err)
+	}
+	if !strings.Contains(string(b), "no-such-shell") {
+		t.Fatalf("holder log doesn't say why: %q", b)
+	}
+	if !strings.Contains(logs.String(), "(see "+logPath+")") {
+		t.Fatalf("server log doesn't point to the holder log: %q", logs.String())
+	}
+	if _, err := os.Stat(paths.HolderExit(id)); !os.IsNotExist(err) {
+		t.Fatalf("exit file still there: %v", err)
+	}
+	savedSoon(t, "the tab dropped", func(r []store.TabRecord) bool { return len(r) == 0 })
 }

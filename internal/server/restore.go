@@ -22,6 +22,8 @@ import (
 const claudeGap = 1500 * time.Millisecond
 
 // errGone means the tab's program has exited: there is nothing to bring back.
+// Returned bare, it means the holder's exit file was found; launch wraps it
+// when a program it just started exited at once.
 var errGone = errors.New("the program has exited")
 
 // errUnreachable means the tab's holder is running but this server can't
@@ -85,7 +87,7 @@ func (ts *Tabs) startOne(saved store.TabRecord) bool {
 	case err != nil:
 		delete(ts.pending, rec.ID)
 		ts.mu.Unlock()
-		if !errors.Is(err, errGone) {
+		if err != errGone { // a bare errGone is a program that exited with no server; nothing to say
 			log.Printf("server: tab %s can't be brought back, dropping it: %v", rec.ID, err)
 		}
 		return true
@@ -163,21 +165,26 @@ func (ts *Tabs) waitClaudeTurn() {
 
 // launch starts rec's program in a new holder and attaches to it.
 func (ts *Tabs) launch(rec store.TabRecord) (*term.Term, error) {
-	err := SpawnHolder(rec.ID, rec.Argv, rec.Cwd, defaultCols, defaultRows)
+	pid, err := spawnHolder(rec.ID, rec.Argv, rec.Cwd, defaultCols, defaultRows)
 	if err == nil {
-		c, derr := dialNew(paths.HolderSocket(rec.ID))
-		if derr == nil {
+		var c *holder.Conn
+		if c, err = dialNew(paths.HolderSocket(rec.ID)); err == nil {
 			return term.Attach(c, defaultCols, defaultRows, ts.settings.Scrollback, store.Modes{}), nil
 		}
-		err = derr
 	}
 	// The holder writes its exit file before it stops answering, so a
-	// program that exited at once has left one. Its log stays until the
-	// next Start, so the reason can be read.
+	// program that exited at once (or couldn't be run) has left one. Its
+	// log stays until the next Start, so the reason can be read.
 	exit := paths.HolderExit(rec.ID)
 	if _, serr := os.Stat(exit); serr == nil {
 		os.Remove(exit)
 		return nil, fmt.Errorf("%s exited straight away (see %s): %w", rec.Argv[0], paths.HolderLog(rec.ID), errGone)
+	}
+	if pid != 0 {
+		// It started but can't be spoken to (no Hello in time): stop it, as
+		// no record will point to it.
+		syscall.Kill(-pid, syscall.SIGKILL)
+		err = fmt.Errorf("%w (see %s)", err, paths.HolderLog(rec.ID))
 	}
 	return nil, err
 }
