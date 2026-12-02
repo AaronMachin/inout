@@ -1,0 +1,352 @@
+// Package term keeps one tab's terminal on the server: an emulator rebuilt
+// from what the tab's holder replays, kept up to date with its live output,
+// and the way keys, pastes and the mouse wheel reach the program.
+package term
+
+import (
+	"encoding/json"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AaronMachin/inout/internal/holder"
+	"github.com/AaronMachin/inout/internal/kitty"
+	"github.com/AaronMachin/inout/internal/store"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/vt"
+)
+
+// infoTimeout is how long Info waits for the holder to answer.
+const infoTimeout = time.Second
+
+// infoMaxAge is how long an answer from the holder is reused.
+const infoMaxAge = 2 * time.Second
+
+// wheelLines is how many arrow keys one wheel notch sends on the alternate screen.
+const wheelLines = 3
+
+// Plain is one row of text without styles.
+type Plain struct {
+	Text    string
+	Wrapped bool // the row continues on the next one
+}
+
+// Term is one tab's terminal on the server.
+type Term struct {
+	mu    sync.Mutex // guards emu and modes
+	emu   *vt.Emulator
+	modes modeState
+
+	conn *holder.Conn
+
+	changed  chan struct{}
+	exited   chan int
+	detached chan struct{}
+
+	infoMu   sync.Mutex
+	infoCh   chan []byte
+	info     holderInfo
+	infoTime time.Time
+}
+
+type holderInfo struct {
+	PID  int    `json:"pid"`
+	Name string `json:"name"`
+	Cwd  string `json:"cwd"`
+}
+
+// Attach builds the tab's terminal from what the holder on c sends: the
+// saved modes m first, then the replay, then live output. Bytes the emulator
+// sends back to the program (key presses, query replies) go to the holder as
+// Input.
+func Attach(c *holder.Conn, cols, rows, scrollback int, m store.Modes) *Term {
+	t := newTerm(cols, rows, scrollback, m, func(p []byte) { c.Send(holder.Input, p) })
+	t.conn = c
+	go t.readFrames()
+	return t
+}
+
+// newTerm makes a Term whose program input goes to send, with no holder.
+func newTerm(cols, rows, scrollback int, m store.Modes, send func([]byte)) *Term {
+	t := &Term{
+		emu:      vt.NewEmulator(cols, rows),
+		modes:    modeState{mouse: map[int]bool{}},
+		changed:  make(chan struct{}, 1),
+		exited:   make(chan int, 1),
+		detached: make(chan struct{}),
+		infoCh:   make(chan []byte, 1),
+	}
+	if scrollback > 0 {
+		t.emu.SetScrollbackSize(scrollback)
+	}
+	go t.pumpInput(send)
+	registerModeHandlers(t.emu, &t.modes)
+	t.mu.Lock()
+	t.modes.restore(t.emu, m)
+	t.mu.Unlock()
+	return t
+}
+
+// pumpInput forwards what the emulator writes to its input pipe. It runs
+// without the lock, so handlers that reply while emu.Write holds it can't
+// deadlock.
+func (t *Term) pumpInput(send func([]byte)) {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := t.emu.Read(buf)
+		if n > 0 {
+			send(append([]byte(nil), buf[:n]...))
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (t *Term) readFrames() {
+	gotExit := false
+	for f := range t.conn.Frames() {
+		switch f.Type {
+		case holder.Output:
+			t.output(f.Payload)
+		case holder.Info:
+			select {
+			case t.infoCh <- f.Payload:
+			default:
+			}
+		case holder.Exit:
+			var e struct {
+				Code int `json:"code"`
+			}
+			json.Unmarshal(f.Payload, &e)
+			gotExit = true
+			t.exited <- e.Code
+		}
+	}
+	if !gotExit {
+		close(t.detached)
+	}
+	t.closeEmulator()
+}
+
+// output applies program output, then signals Changed. The first output is
+// the holder's replay, whose ring may have cut a character in two at its
+// start; x/vt's parser drops the leftover continuation bytes rather than
+// drawing them, so the rest of the row stays where it was.
+func (t *Term) output(p []byte) {
+	t.mu.Lock()
+	t.emu.Write(p)
+	t.mu.Unlock()
+	select {
+	case t.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (t *Term) closeEmulator() {
+	t.emu.Close()
+}
+
+// Changed is signalled after output is applied. It has one slot, so a
+// reader that falls behind sees one signal for many updates.
+func (t *Term) Changed() <-chan struct{} { return t.changed }
+
+// Exited delivers the program's exit code once the holder reports it.
+func (t *Term) Exited() <-chan int { return t.exited }
+
+// Detached is closed when the holder connection drops without an exit code,
+// which means the holder died.
+func (t *Term) Detached() <-chan struct{} { return t.detached }
+
+// SendKey sends k to the program, kitty-encoded when the program asked for
+// that and the encoder handles the key, otherwise the legacy way.
+func (t *Term) SendKey(k uv.Key) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sendKey(k)
+}
+
+func (t *Term) sendKey(k uv.Key) {
+	if seq, ok := kitty.Encode(k, t.modes.kitty.Current()); ok {
+		t.emu.SendText(seq)
+		return
+	}
+	t.emu.SendKey(uv.KeyPressEvent(k))
+}
+
+// Paste sends text as a paste, bracketed if the program asked for that.
+func (t *Term) Paste(text string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.emu.Paste(text)
+}
+
+// Resize resizes the emulator and the program's pty.
+func (t *Term) Resize(cols, rows int) {
+	t.mu.Lock()
+	t.emu.Resize(cols, rows)
+	t.mu.Unlock()
+	if t.conn != nil {
+		p, _ := json.Marshal(struct {
+			Cols int `json:"cols"`
+			Rows int `json:"rows"`
+		}{cols, rows})
+		t.conn.Send(holder.Resize, p)
+	}
+}
+
+// Wheel passes one wheel notch at cell (x, y) to the program: as a mouse
+// report if it tracks the mouse, as arrow keys if it is on the alternate
+// screen, and not at all otherwise (the app scrolls its own view).
+func (t *Term) Wheel(up bool, x, y int, mod uv.KeyMod) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch {
+	case t.modes.tracksMouse():
+		button := uv.MouseWheelDown
+		if up {
+			button = uv.MouseWheelUp
+		}
+		t.emu.SendMouse(uv.MouseWheelEvent{X: x, Y: y, Button: button, Mod: mod})
+	case t.modes.alt:
+		code := uv.KeyDown
+		if up {
+			code = uv.KeyUp
+		}
+		for range wheelLines {
+			t.sendKey(uv.Key{Code: code})
+		}
+	}
+}
+
+// WantsWheel reports whether Wheel would send the program anything.
+func (t *Term) WantsWheel() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.modes.tracksMouse() || t.modes.alt
+}
+
+// Screen returns one styled string per row, the cursor position and whether
+// the program has hidden the cursor.
+func (t *Term) Screen() (lines []string, cursor uv.Position, cursorHidden bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rows := t.emu.Height()
+	lines = strings.Split(t.emu.Render(), "\n")
+	if len(lines) > rows {
+		lines = lines[:rows]
+	}
+	for len(lines) < rows {
+		lines = append(lines, "")
+	}
+	return lines, t.emu.CursorPosition(), t.emu.CursorHidden()
+}
+
+// History returns up to count styled lines of scrollback starting at from,
+// where 0 is the oldest.
+func (t *Term) History(from, count int) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sb := t.emu.Scrollback()
+	var out []string
+	for i := max(from, 0); i < from+count && i < sb.Len(); i++ {
+		out = append(out, sb.Line(i).Render())
+	}
+	return out
+}
+
+// HistoryLen is how many lines of scrollback there are.
+func (t *Term) HistoryLen() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.emu.ScrollbackLen()
+}
+
+// PlainLines returns up to count rows of unstyled text starting at from,
+// counting through the scrollback (oldest first) and then the screen.
+func (t *Term) PlainLines(from, count int) []Plain {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sb := t.emu.Scrollback()
+	width, history := t.emu.Width(), sb.Len()
+	total := history + t.emu.Height()
+	var out []Plain
+	for i := max(from, 0); i < from+count && i < total; i++ {
+		var line uv.Line
+		if i < history {
+			line = sb.Line(i)
+		} else {
+			line = t.screenLine(i - history)
+		}
+		out = append(out, Plain{Text: line.String(), Wrapped: continues(line, width)})
+	}
+	return out
+}
+
+func (t *Term) screenLine(y int) uv.Line {
+	line := make(uv.Line, t.emu.Width())
+	for x := range line {
+		if c := t.emu.CellAt(x, y); c != nil {
+			line[x] = *c
+		}
+	}
+	return line
+}
+
+// continues reports whether a row runs on into the next. uv.Line has no wrap
+// marker, so a row counts as wrapped when its last column holds something:
+// a non-blank character, or the second half of a wide one.
+func continues(l uv.Line, width int) bool {
+	for i := len(l) - 1; i >= 0; i-- {
+		c := &l[i]
+		if c.IsZero() {
+			continue // the right half of a wide character, or a trimmed cell
+		}
+		if c.Content == "" || c.Content == " " {
+			return false
+		}
+		return i+max(c.Width, 1) >= width
+	}
+	return false
+}
+
+// Info asks the holder for the foreground process's pid, name and folder.
+// Answers are reused for 2 seconds; with no answer in 1 second it returns
+// the last one it had.
+func (t *Term) Info() (pid int, name, cwd string) {
+	t.infoMu.Lock()
+	defer t.infoMu.Unlock()
+	if t.conn == nil || time.Since(t.infoTime) < infoMaxAge {
+		return t.info.PID, t.info.Name, t.info.Cwd
+	}
+	select {
+	case <-t.infoCh: // a late answer to an earlier request
+	default:
+	}
+	if t.conn.Send(holder.InfoRequest, nil) == nil {
+		select {
+		case p := <-t.infoCh:
+			var info holderInfo
+			if json.Unmarshal(p, &info) == nil {
+				t.info, t.infoTime = info, time.Now()
+			}
+		case <-time.After(infoTimeout):
+		}
+	}
+	return t.info.PID, t.info.Name, t.info.Cwd
+}
+
+// Modes returns the modes to save with the tab's record.
+func (t *Term) Modes() store.Modes {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.modes.snapshot()
+}
+
+// Close asks the holder to hang up the program. The Term keeps running
+// until the holder reports the exit.
+func (t *Term) Close() {
+	if t.conn != nil {
+		t.conn.Send(holder.Close, nil)
+	}
+}
