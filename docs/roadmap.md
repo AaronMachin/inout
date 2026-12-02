@@ -1,0 +1,58 @@
+# InOut roadmap
+
+This document lists what InOut will do and in which stage, from the first usable terminal through to A switching over from the floatterm and what comes after. The design (`docs/superpowers/specs/2026-12-02-inout-design.md`) says why and how; this is the order. Each stage ends with something A can use day to day.
+
+The look for every stage is mocked up on the canvas at https://claude.ai/artifact/UdhShd3SY9D2d6bo4HipVV.
+
+Items marked *(new)* weren't in the floatterm. They were added on 3 December 2026, from the UI ideas page (https://claude.ai/artifact/ASRuixBpRhsEcvaWFGCbzo).
+
+## Stage 1: A terminal worth living in
+
+Plan: `docs/superpowers/plans/2026-12-02-stage-1-terminal.md`.
+
+- Holder per tab, server, app and socket. Tabs keep running through closing the app, a new build or a server crash, and come back after a Mac restart.
+- Keys reach programs correctly (Shift+Enter, Ctrl+Shift combos).
+- Scrollback with the wheel, copy mode, copying with wrapped lines joined.
+- The vertical tab bar. New, next, previous, go to, move, close and rename tab.
+- Direct keys plus a prefix key. *(new)* After the prefix, a key popup appears in a corner if you pause, with nothing dimmed behind it.
+- *(new)* Vim mode, on by default. Every list and mode (tab bar, palette, copy mode, popups) moves the same way: arrows, Enter and Esc always work, and with vim mode on `hjkl`, `gg`/`G`, `Ctrl+u`/`Ctrl+d`, `/` and `n`/`N` work too, with `:` opening the palette as a command line. Keys typed into a tab always go to its program, so vim mode never takes a key from Claude or nvim.
+- *(new)* A command palette over open tabs and every action, with each action's key shown beside it. Closed sessions, transcript search and decisions join it in stage 3.
+- *(new)* A colour per project. Tabs in the same git root share a colour, kept once picked, shown on the tab's edge in the bar and on the terminal's border.
+- *(new)* Rail mode (the tab bar shrinks to a column of state symbols) and zoom (only the terminal shows).
+- Settings file. The real look, from the canvas.
+
+## Stage 2: Claude-aware
+
+- `inout hook` and Claude's state per tab (needs you, working, done). The notification when one starts waiting, and opening InOut on the tab that needs you.
+- `inout look`, `inout offer` (pop-up with view, edit, copy path, don't open) and Found. `inout tab new`, `inout goto`. Emoji per tab.
+- *(new)* Live Claude rows in the tab bar: how long it's been working, the last thing it did, and how full its context window is. (Where the context figure comes from needs checking first.)
+- *(new)* "Go to what needs me" (`Ctrl+Shift+g`, or the prefix then `g`): jumps to the tab that's been waiting longest. The strip shows how many are waiting.
+- *(new)* Toasts: a tab you're not on that asks something or finishes shows a small card in the top right for a few seconds, with a key to go there. Nothing dims.
+- *(new)* Jump between your own messages in a Claude tab's scrollback (`[` and `]`), with a mark at each one. Positions are recorded when Claude's "you sent a prompt" hook fires.
+- *(new)* Motion, kept small: the tab bar slides into rail mode, popups ease in, a tab that just finished brightens once. Off when reduce motion is set.
+- Dimming behind popups that need an answer (the palette, offer, confirmations, later Asks). Never behind the key popup or toasts.
+
+## Stage 3: Finding your way around
+
+- Parent and child tabs, group headings and folding, the suggested parent from a `.superpowers/` folder. Marks.
+- The palette gains closed sessions (with search through transcripts) and decisions, plus decisions counts on tabs.
+- *(new)* Peek: the highlighted tab's last lines in the palette's right-hand side, and on hovering a tab in the bar.
+
+## Stage 4: Notes and Asks
+
+- The notes pane per tab, Claude's record of each session written by a small Claude after each turn, the Workstreams section, adding to notes from a selection, the notes picker.
+- Asks with their answer cards, follow-ups and closing after a set time.
+
+## Stage 5: Parity
+
+- The overview of every Claude tab, the settings page, and anything from the parity list still missing.
+- A switches over at the end of this stage. The floatterm stays but gets no new features.
+
+## After switching over
+
+- *(new)* Two tabs side by side. One key splits the screen with the last tab you were on, for example Claude on the left and nvim on the right showing the file it offered.
+- *(new)* A home screen for a new window or after the last tab closes: recent sessions to resume, what's in Asks, open decisions per project, and the most used keys.
+
+## Open Questions
+
+- Where the context window figure for live Claude rows comes from. Claude Code's status line gets it; whether a hook or the transcript does too needs checking before stage 2 is planned.

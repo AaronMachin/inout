@@ -17,14 +17,14 @@ A looked at herdr (https://herdr.dev/tui/), a Rust terminal app for coding agent
 
 - Everything the floatterm does today, apart from the nvim-only parts listed under "Dropped", before A switches over. The floatterm's README (`~/.config/nvim/README.md`, the floating terminal section) is the feature list to match.
 - Built in stages, each usable on its own, so progress can be tried as it lands.
-- Key bindings that work like the floatterm's, with a strip of next keys after a prefix key.
+- Key bindings that work like the floatterm's, with a popup of next keys after a prefix key, and a vim mode built in from the start rather than added later.
 - Sessions keep running when the app is closed or crashes.
 - Looks good. The test app's look (rounded borders, a purple accent, a vertical tab bar) is a placeholder. The real design gets worked out with mockups before stage 1's look is built.
 
 ## Non-goals
 
 - Supporting coding agents other than Claude Code. herdr detects 22; A only runs Claude.
-- Splitting the screen into several terminals side by side. The floatterm shows one terminal at a time and that stays.
+- Splitting the screen into several terminals side by side before parity. The floatterm shows one terminal at a time; two tabs side by side is on the roadmap for after A switches over.
 - Windows or Linux in the first version. A is on macOS. Nothing should rule Linux out later.
 - Sharing it with other people. It's A's own tool.
 
@@ -47,6 +47,9 @@ These were decided by A on 2 December 2026.
 | A holder per tab | Each tab's program runs in its own small process, so a new build or a server crash never stops a running Claude or command. The server, the app and later Claude workers restart around them. |
 | One set of tabs for everything | It's effectively its own terminal, so one tab bar holds every tab from every project, grouped by project. Each tab's notes live under its git root (the main checkout for a worktree), where the floatterm already keeps them. New tabs open in the folder of the tab you're in. |
 | Direct keys and a prefix | The floatterm's direct keys stay for everyday actions (new, next, previous, palette, notes). A prefix key opens the strip of next keys for every action, including the less common ones (rename, mark, put under, close). The prefix key itself is left to the builder, as long as it's one Claude and nvim don't need. |
+| UI additions (3 December) | Everything on the UI ideas page (https://claude.ai/artifact/ASRuixBpRhsEcvaWFGCbzo) is in, placed by stage in `docs/roadmap.md`. The key popup sits in a corner, not the middle. Popups that need an answer dim the screen behind them; the key popup and toasts don't. |
+| Vim mode, built in | InOut has to be easy for vim and non-vim users alike. Every list and mode moves through one shared set of keys: arrows, Enter and Esc always work, and vim mode adds `hjkl`, `gg`/`G`, `Ctrl+u`/`Ctrl+d`, `/`, `n`/`N` and `:` for the palette as a command line. My calls: vim mode is a setting, on by default, and keys typed into a tab always go to its program, so vim mode never takes a key from Claude or nvim. |
+| Command palette in stage 1 | A asked for a command palette. My call: stage 1 gets the palette over open tabs and every action (with each action's key beside it), so anything in the key popup can also be found by name. Closed sessions, transcript search and decisions join it in stage 3 as planned. |
 | nvim-to-Claude links dropped | Sending a selection, the quickfix list or a test run from nvim to Claude, Claude seeing nvim's open file, its edits opening as diffs in nvim, and `<leader>ar`. Can come back later if missed. |
 
 ## Approaches considered
@@ -121,11 +124,11 @@ Scrolling back hasn't been looked into. It's either Claude redrawing in place so
 
 ## Stages
 
-Each stage ends with something A can use. The parity list (below) says which stage each floatterm feature lands in.
+Each stage ends with something A can use. The parity list (below) says which stage each floatterm feature lands in, and `docs/roadmap.md` has the full list per stage, including what's been added since the floatterm.
 
-1. **A terminal worth living in.** Holders, server, app and socket. Tabs that keep running through closing the app, a new build or a server crash, and come back after a Mac restart. Keys reach programs correctly (Shift+Enter, Ctrl+Shift combos). Scrollback with the wheel, and a copy mode for selecting and copying text (the floatterm's `Ctrl+x`). The vertical tab bar, the strip of next keys after the prefix, new / next / previous / go to / move / close / rename tab. Settings file. The real look, worked out with mockups first.
-2. **Claude-aware.** `inout hook` and Claude's state per tab (needs you, working, done), the notification when one starts waiting, opening InOut goes to the tab that needs you. `inout look` (purple flag), `inout offer` (pop-up with view, edit, copy path, don't open) and Found, `inout tab new`, `inout goto`. Emoji per tab.
-3. **Finding your way around.** Parent and child tabs, group headings and folding, the suggested parent from a `.superpowers/` folder. Marks. The palette over open tabs, actions, closed sessions (with search through transcripts) and decisions, plus decisions counts on tabs.
+1. **A terminal worth living in.** Holders, server, app and socket. Tabs that keep running through closing the app, a new build or a server crash, and come back after a Mac restart. Keys reach programs correctly (Shift+Enter, Ctrl+Shift combos). Scrollback with the wheel, and a copy mode for selecting and copying text (the floatterm's `Ctrl+x`). The vertical tab bar, the key popup after the prefix, new / next / previous / go to / move / close / rename tab. Vim mode, the command palette over tabs and actions, a colour per project, rail mode and zoom. Settings file. The real look, worked out with mockups first.
+2. **Claude-aware.** `inout hook` and Claude's state per tab (needs you, working, done), the notification when one starts waiting, opening InOut goes to the tab that needs you. `inout look` (purple flag), `inout offer` (pop-up with view, edit, copy path, don't open) and Found, `inout tab new`, `inout goto`. Emoji per tab. Live Claude rows, going to what needs you, toasts, jumping between your own messages, motion, and dimming behind popups.
+3. **Finding your way around.** Parent and child tabs, group headings and folding, the suggested parent from a `.superpowers/` folder. Marks. The palette over open tabs, actions, closed sessions (with search through transcripts) and decisions, plus decisions counts on tabs. Peek at a tab without switching.
 4. **Notes and Asks.** The notes pane per tab, Claude's record of each session written by a small Claude after each turn, the Workstreams section, adding to notes from a selection, the notes picker. Asks with their answer cards, follow-ups and closing after a set time.
 5. **Parity.** The overview of every Claude tab, the settings page, and anything from the parity list still missing. A switches over at the end of this stage.
 
@@ -175,3 +178,4 @@ These exist because the floatterm sits inside nvim, and A decided there's no fli
 ## Open Questions
 
 - The look, worked out with mockups at the start of stage 1.
+- Where the context window figure for live Claude rows comes from (stage 2).
