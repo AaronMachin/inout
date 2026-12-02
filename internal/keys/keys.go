@@ -31,8 +31,9 @@ const (
 	Detach         Action = "detach"
 	QuitAll        Action = "quit-all"
 
-	// SendPrefix is the prefix pressed twice: the prefix key goes to the tab.
-	SendPrefix Action = "send-prefix"
+	// SendToTab sends the key to the tab: the prefix pressed twice, or a
+	// direct key pressed after the prefix.
+	SendToTab Action = "send-to-tab"
 )
 
 // GoToTab is the action for tab n, 1 to 9.
@@ -67,7 +68,7 @@ var labels = map[Action]string{
 	Zoom:           "Zoom",
 	Detach:         "Detach",
 	QuitAll:        "Quit InOut",
-	SendPrefix:     "Send the prefix to the tab",
+	SendToTab:      "Send the key to the tab",
 }
 
 // Label is the action's name as the popup and the palette show it.
@@ -133,7 +134,7 @@ var afterPrefix = []struct {
 		{"z", []string{"z"}, Zoom},
 		{"d", []string{"d"}, Detach},
 		{"Q", []string{"Q"}, QuitAll},
-		{"", nil, SendPrefix}, // the prefix key itself
+		{"", nil, SendToTab}, // the prefix key itself, and any direct key
 	}},
 }
 
@@ -207,7 +208,7 @@ func Resolve(s settings.Settings) Keymap {
 	for n := 1; n <= 9; n++ {
 		km.after[strconv.Itoa(n)] = GoToTab(n)
 	}
-	km.after[s.Prefix] = SendPrefix
+	km.after[s.Prefix] = SendToTab
 	return km
 }
 
@@ -229,10 +230,16 @@ func (km Keymap) Direct(k string) (Action, bool) {
 	return a, ok
 }
 
-// AfterPrefix is the action key k does after the prefix, if any.
+// AfterPrefix is the action key k does after the prefix, if any. A direct
+// key after the prefix is sent to the tab, so a program can still get it.
 func (km Keymap) AfterPrefix(k string) (Action, bool) {
-	a, ok := km.after[k]
-	return a, ok
+	if a, ok := km.after[k]; ok {
+		return a, true
+	}
+	if _, ok := km.direct[k]; ok {
+		return SendToTab, true
+	}
+	return "", false
 }
 
 // Hint is one key the strip shows, with a short label.
@@ -268,8 +275,10 @@ func (km Keymap) Popup() []PopupGroup {
 			switch {
 			case it.shown == "1-9":
 				pg.Items = append(pg.Items, PopupItem{"1-9", "Go to tab 1-9"})
-			case it.action == SendPrefix:
-				pg.Items = append(pg.Items, PopupItem{km.prefix, "Send " + km.prefix + " to the tab"})
+			case it.action == SendToTab:
+				pg.Items = append(pg.Items,
+					PopupItem{km.prefix, "Send " + km.prefix + " to the tab"},
+					PopupItem{"direct key", "Send it to the tab"})
 			default:
 				pg.Items = append(pg.Items, PopupItem{it.shown, it.action.Label()})
 			}

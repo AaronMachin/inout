@@ -46,7 +46,7 @@ func TestResolveDefaultsAndOverride(t *testing.T) {
 			t.Errorf("AfterPrefix(%q) = %q, %v; want %q", k, got, ok, want)
 		}
 	}
-	for _, k := range []string{"g", "0", "q", "ctrl+t"} {
+	for _, k := range []string{"g", "0", "q", "ctrl+j"} {
 		if a, ok := km.AfterPrefix(k); ok {
 			t.Errorf("AfterPrefix(%q) = %q; want nothing", k, a)
 		}
@@ -82,17 +82,34 @@ func TestPrefixPrefixSendsPrefix(t *testing.T) {
 	if km.Prefix() != "ctrl+space" {
 		t.Fatal(km.Prefix())
 	}
-	if a, ok := km.AfterPrefix("ctrl+space"); !ok || a != SendPrefix {
+	if a, ok := km.AfterPrefix("ctrl+space"); !ok || a != SendToTab {
 		t.Fatalf("prefix twice = %q, %v", a, ok)
 	}
 	s := defaults(t)
 	s.Prefix = "ctrl+b"
 	km = Resolve(s)
-	if a, ok := km.AfterPrefix("ctrl+b"); !ok || a != SendPrefix {
+	if a, ok := km.AfterPrefix("ctrl+b"); !ok || a != SendToTab {
 		t.Fatalf("a custom prefix twice = %q, %v", a, ok)
 	}
 	if _, ok := km.AfterPrefix("ctrl+space"); ok {
 		t.Fatal("the default prefix acts after a custom one")
+	}
+}
+
+func TestDirectKeyAfterPrefixGoesToTheTab(t *testing.T) {
+	km := Resolve(defaults(t))
+	for _, k := range []string{"ctrl+x", "ctrl+t", "ctrl+shift+n", "ctrl+alt+p"} {
+		if a, ok := km.AfterPrefix(k); !ok || a != SendToTab {
+			t.Errorf("prefix then %s = %q, %v; want it sent to the tab", k, a, ok)
+		}
+	}
+	s := defaults(t)
+	s.Keys = map[string]string{"close-tab": "ctrl+w"}
+	if a, _ := Resolve(s).AfterPrefix("ctrl+w"); a != SendToTab {
+		t.Errorf("an overridden direct key after the prefix = %q", a)
+	}
+	if a, _ := Resolve(s).AfterPrefix("x"); a != CloseTab {
+		t.Error("the prefix's own keys still act")
 	}
 }
 
@@ -133,7 +150,7 @@ func TestPopupGroups(t *testing.T) {
 	if got, want := keysOf(groups[1]), []string{"c"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Claude %v, want %v", got, want)
 	}
-	if got, want := keysOf(groups[2]), []string{"[", "b", ": /", "R", "z", "d", "Q", "ctrl+space"}; !reflect.DeepEqual(got, want) {
+	if got, want := keysOf(groups[2]), []string{"[", "b", ": /", "R", "z", "d", "Q", "ctrl+space", "direct key"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("View %v, want %v", got, want)
 	}
 	if groups[1].Items[0].Label != "New Claude tab" {

@@ -137,8 +137,14 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		case m.link != linkUp:
 		case m.mode == modeRename:
 			m.input.Insert(msg.Content)
-		case m.mode == modeTab && m.focused != "":
-			m.send(protocol.Message{Type: protocol.TypePaste, Tab: m.focused, Text: msg.Content})
+		case m.mode == modeTabBar || m.mode == modeConfirm:
+			// Nowhere to put it: drop it and go back to the tab.
+			m.mode, m.confirm = modeTab, nil
+		default: // the tab, or the prefix pending, which the paste cancels
+			m.mode, m.popupShown = modeTab, false
+			if m.focused != "" {
+				m.send(protocol.Message{Type: protocol.TypePaste, Tab: m.focused, Text: msg.Content})
+			}
 		}
 	case serverMsg:
 		if msg.gen != m.gen {

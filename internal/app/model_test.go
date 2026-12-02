@@ -262,6 +262,12 @@ func TestPrefixKeys(t *testing.T) {
 	if k := h.srv.last(t, protocol.TypeKey); k.Key.Code != tea.KeySpace || tea.KeyMod(k.Key.Mod) != tea.ModCtrl {
 		t.Fatalf("the prefix twice sends the prefix: %+v", k)
 	}
+	h.press("ctrl+space", "ctrl+x")
+	if k := h.srv.last(t, protocol.TypeKey); k.Key.Code != 'x' || tea.KeyMod(k.Key.Mod) != tea.ModCtrl {
+		t.Fatalf("a direct key after the prefix goes to the tab: %+v", k)
+	}
+	h.press("ctrl+space", "ctrl+t")
+	h.srv.none(t, protocol.TypeNew)
 	h.press("ctrl+space", "g", "j")
 	if k := h.srv.last(t, protocol.TypeKey); k.Key.Text != "j" {
 		t.Fatalf("an unknown key after the prefix does nothing, and the next key goes to the tab: %+v", k)
@@ -584,12 +590,19 @@ func TestFolderShortening(t *testing.T) {
 func TestReconnect(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	next := newFake()
-	h.m.connect = func(context.Context) (Server, error) { return next, nil }
+	var calledAfter time.Duration
+	gone := time.Now()
+	h.m.connect = func(context.Context) (Server, error) { calledAfter = time.Since(gone); return next, nil }
 	cmd := h.update(serverGoneMsg{gen: h.m.gen})
 	if !strings.Contains(h.plain(), "Reconnecting…") {
 		t.Fatalf("strip:\n%s", h.plain())
 	}
 	h.update(cmd())
+	// inout restart waits to see the old server's socket go; reconnecting
+	// at once would start a new server before it looked.
+	if calledAfter < reconnectPause {
+		t.Fatalf("reconnected after %v, before the %v pause", calledAfter, reconnectPause)
+	}
 	if s := next.last(t, protocol.TypeShow); s.Focused != "a" {
 		t.Fatalf("after reconnecting, show again: %+v", s)
 	}
@@ -651,4 +664,34 @@ func TestRenameOfAGoneTabStops(t *testing.T) {
 	if k := h.srv.last(t, protocol.TypeKey); k.Tab != "b" {
 		t.Fatalf("keys should go to the tab again: %+v", k)
 	}
+}
+
+func TestPasteLeavesModesCleanly(t *testing.T) {
+	h := start(t, testSettings(t), 120, 30, threeTabs)
+	h.srv.take()
+	h.press("ctrl+space")
+	h.update(tea.PasteMsg{Content: "pasted"})
+	if p := h.srv.last(t, protocol.TypePaste); p.Text != "pasted" || p.Tab != "a" {
+		t.Fatalf("a paste with the prefix pending goes to the tab: %+v", p)
+	}
+	h.press("j")
+	if k := h.srv.last(t, protocol.TypeKey); k.Key.Text != "j" {
+		t.Fatal("the prefix should be cancelled by the paste")
+	}
+
+	h.press("ctrl+shift+b")
+	h.update(tea.PasteMsg{Content: "dropped"})
+	h.press("j")
+	sent := h.srv.take()
+	if len(sent) != 1 || sent[0].Type != protocol.TypeKey {
+		t.Fatalf("in tab bar mode a paste is dropped and the mode left: %+v", sent)
+	}
+
+	h.press("ctrl+space", "2", "ctrl+space", "x")
+	h.update(tea.PasteMsg{Content: "dropped"})
+	if strings.Contains(h.plain(), "Close claude?") {
+		t.Fatal("the question should be gone after a paste")
+	}
+	h.press("y")
+	h.srv.none(t, protocol.TypeClose)
 }

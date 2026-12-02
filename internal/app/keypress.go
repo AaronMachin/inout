@@ -49,7 +49,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		if a == keys.SendPrefix {
+		if a == keys.SendToTab {
 			m.sendKey(msg)
 			return nil
 		}
