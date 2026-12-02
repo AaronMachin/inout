@@ -1,0 +1,556 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/AaronMachin/inout/internal/paths"
+	"github.com/AaronMachin/inout/internal/protocol"
+	"github.com/AaronMachin/inout/internal/settings"
+	"github.com/AaronMachin/inout/internal/store"
+	uv "github.com/charmbracelet/ultraviolet"
+)
+
+var testSettings = settings.Settings{Shell: "/bin/sh", Scrollback: 1000}
+
+// running is a Run in progress.
+type running struct {
+	done chan struct{} // closed when Run returns
+	err  error
+}
+
+// runServer starts Run on the test's socket. When the test ends the server
+// is stopped and every holder it started is killed.
+func runServer(t *testing.T, dir string) *running {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	r := &running{done: make(chan struct{})}
+	go func() { r.err = Run(ctx, paths.Socket(), testSettings, "test"); close(r.done) }()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case <-r.done:
+		case <-time.After(10 * time.Second):
+			t.Error("Run didn't return")
+		}
+		killHolders(dir)
+	})
+	return r
+}
+
+// killHolders kills every holder started with a socket in dir.
+func killHolders(dir string) {
+	exec.Command("pkill", "-KILL", "-f", dir+"/").Run()
+}
+
+// waitRun waits for Run to return.
+func waitRun(t *testing.T, r *running) {
+	t.Helper()
+	select {
+	case <-r.done:
+		if r.err != nil {
+			t.Fatalf("Run: %v", r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run didn't return")
+	}
+}
+
+// testClient is an app window: it keeps each shown tab's screen from the
+// screen messages it is sent.
+type testClient struct {
+	t    *testing.T
+	conn net.Conn
+	enc  *protocol.Encoder
+	msgs chan protocol.Message
+
+	mu      sync.Mutex
+	tabs    []protocol.TabInfo // from the last tabs message
+	screens map[string][]string
+	times   map[string][]time.Time // when each screen arrived
+}
+
+func dial(t *testing.T) *testClient {
+	t.Helper()
+	var nc net.Conn
+	eventually(t, 5*time.Second, "the server to listen", func() bool {
+		var err error
+		nc, err = net.Dial("unix", paths.Socket())
+		return err == nil
+	})
+	c := &testClient{t: t, conn: nc, enc: protocol.NewEncoder(nc), msgs: make(chan protocol.Message, 100000),
+		screens: map[string][]string{}, times: map[string][]time.Time{}}
+	t.Cleanup(func() { nc.Close() })
+	go c.read()
+	return c
+}
+
+func (c *testClient) read() {
+	defer close(c.msgs)
+	dec := protocol.NewDecoder(c.conn)
+	for {
+		m, err := dec.Next()
+		if err != nil {
+			return
+		}
+		if m.Type == protocol.TypeTabs {
+			c.mu.Lock()
+			c.tabs = m.Tabs
+			c.mu.Unlock()
+		}
+		if m.Type == protocol.TypeScreen {
+			c.mu.Lock()
+			rows := c.screens[m.Tab]
+			if m.Full || len(rows) != m.Rows {
+				rows = make([]string, m.Rows)
+			}
+			for y, l := range m.Lines {
+				if y >= 0 && y < len(rows) {
+					rows[y] = l
+				}
+			}
+			c.screens[m.Tab] = rows
+			c.times[m.Tab] = append(c.times[m.Tab], time.Now())
+			c.mu.Unlock()
+		}
+		c.msgs <- m
+	}
+}
+
+func (c *testClient) send(m protocol.Message) {
+	c.t.Helper()
+	if err := c.enc.Send(m); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// next returns the next message that matches, skipping the rest.
+func (c *testClient) next(what string, match func(protocol.Message) bool) protocol.Message {
+	c.t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case m, ok := <-c.msgs:
+			if !ok {
+				c.t.Fatalf("connection closed waiting for %s", what)
+			}
+			if match(m) {
+				return m
+			}
+		case <-timeout:
+			c.t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+func (c *testClient) hello() []protocol.TabInfo {
+	c.t.Helper()
+	c.send(protocol.Message{Type: protocol.TypeHello, Version: protocol.Version})
+	c.next("welcome", func(m protocol.Message) bool { return m.Type == protocol.TypeWelcome && m.Version == protocol.Version })
+	return c.next("tabs", isType(protocol.TypeTabs)).Tabs
+}
+
+func isType(typ string) func(protocol.Message) bool {
+	return func(m protocol.Message) bool { return m.Type == typ }
+}
+
+// newTab asks for a tab and returns its id once a tabs message lists it.
+func (c *testClient) newTab(kind string, argv ...string) string {
+	c.t.Helper()
+	before := map[string]bool{}
+	c.mu.Lock()
+	for _, tab := range c.tabs {
+		before[tab.ID] = true
+	}
+	c.mu.Unlock()
+	c.send(protocol.Message{Type: protocol.TypeNew, Kind: kind, Argv: argv, Cwd: os.TempDir()})
+	var id string
+	c.next("a tabs message with the new tab", func(m protocol.Message) bool {
+		if m.Type != protocol.TypeTabs {
+			return false
+		}
+		for _, tab := range m.Tabs {
+			if !before[tab.ID] {
+				id = tab.ID
+			}
+		}
+		return id != ""
+	})
+	return id
+}
+
+func (c *testClient) show(focused string, cols, rows int, tabs ...string) {
+	var shown []protocol.ShownTab
+	for _, tab := range tabs {
+		shown = append(shown, protocol.ShownTab{Tab: tab, Cols: cols, Rows: rows})
+	}
+	c.send(protocol.Message{Type: protocol.TypeShow, Shown: shown, Focused: focused})
+}
+
+// typeText sends s a key at a time; \r is Enter.
+func (c *testClient) typeText(tab, s string) {
+	for _, r := range s {
+		k := protocol.Key{Text: string(r), Code: r}
+		if r == '\r' {
+			k = protocol.Key{Code: uv.KeyEnter}
+		}
+		c.send(protocol.Message{Type: protocol.TypeKey, Tab: tab, Key: &k})
+	}
+}
+
+var ansiSeq = regexp.MustCompile(`\x1b\[[0-9;:?]*[A-Za-z]`)
+
+// screenText is the client's copy of tab's screen, without styles.
+func (c *testClient) screenText(tab string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, l := range c.screens[tab] {
+		out = append(out, strings.TrimRight(ansiSeq.ReplaceAllString(l, ""), " "))
+	}
+	return out
+}
+
+func (c *testClient) waitScreen(tab, what string, ok func(rows []string) bool) {
+	c.t.Helper()
+	eventually(c.t, 10*time.Second, what, func() bool { return ok(c.screenText(tab)) })
+}
+
+func hasRow(rows []string, want string) bool {
+	for _, r := range rows {
+		if strings.TrimSpace(r) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func tabIDs(tabs []protocol.TabInfo) []string {
+	out := []string{}
+	for _, tab := range tabs {
+		out = append(out, tab.ID)
+	}
+	return out
+}
+
+func TestHelloThenShowGetsFullScreen(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	c := dial(t)
+	if tabs := c.hello(); len(tabs) != 0 {
+		t.Fatalf("tabs %+v, want none", tabs)
+	}
+	id := c.newTab("shell")
+	c.show(id, 80, 24, id)
+	full := c.next("a full screen", isType(protocol.TypeScreen))
+	if !full.Full || full.Tab != id || full.Rows != 24 || len(full.Lines) != 24 {
+		t.Fatalf("first screen %+v, want a full 24-row screen of %s", full, id)
+	}
+	c.typeText(id, "echo hi\r")
+	c.waitScreen(id, "hi on the screen", func(rows []string) bool { return hasRow(rows, "hi") })
+}
+
+func TestRestartKeepsProgramAndHistory(t *testing.T) {
+	dir := setup(t)
+	srv := runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	id := c.newTab("command", "sh", "-c", "echo pid $$; for i in $(seq 1 400); do echo line $i; sleep 0.01; done; sleep 10")
+	c.show(id, 80, 24, id)
+	c.waitScreen(id, "the program's pid", func(rows []string) bool { return programPID(rows) != 0 })
+	pid := programPID(c.screenText(id))
+	holder := holderPID(t, id)
+	time.Sleep(time.Second)
+	c.send(protocol.Message{Type: protocol.TypeRestart})
+	waitRun(t, srv)
+
+	runServer(t, dir)
+	c = dial(t)
+	if got := tabIDs(c.hello()); !reflect.DeepEqual(got, []string{id}) {
+		t.Fatalf("tabs %v after restart, want [%s]", got, id)
+	}
+	if h := holderPID(t, id); h != holder {
+		t.Fatalf("holder pid %d, was %d", h, holder)
+	}
+	if syscall.Kill(pid, 0) != nil {
+		t.Fatalf("program %d is no longer running", pid)
+	}
+	c.show(id, 80, 24, id)
+	c.waitScreen(id, "line 400", func(rows []string) bool { return hasRow(rows, "line 400") })
+	c.send(protocol.Message{Type: protocol.TypeHistory, ID: "h", Tab: id, Count: 2000, Plain: true})
+	h := c.next("the history reply", func(m protocol.Message) bool { return m.Type == protocol.TypeHistory && m.ID == "h" })
+	if got := programPID(plainTexts(h.PlainLines)); got != pid {
+		t.Fatalf("history has pid %d, want %d: it was restored, not reattached", got, pid)
+	}
+	next := 1
+	for _, l := range h.PlainLines {
+		if n, ok := strings.CutPrefix(l.Text, "line "); ok {
+			if got, _ := strconv.Atoi(strings.TrimSpace(n)); got != next {
+				t.Fatalf("history has line %d where line %d should be", got, next)
+			}
+			next++
+		}
+	}
+	if next != 401 {
+		t.Fatalf("history ends at line %d, want 400", next-1)
+	}
+}
+
+func plainTexts(lines []protocol.PlainLine) []string {
+	var out []string
+	for _, l := range lines {
+		out = append(out, l.Text)
+	}
+	return out
+}
+
+// programPID finds "pid N" among rows.
+func programPID(rows []string) int {
+	for _, r := range rows {
+		if n, ok := strings.CutPrefix(strings.TrimSpace(r), "pid "); ok {
+			pid, _ := strconv.Atoi(n)
+			return pid
+		}
+	}
+	return 0
+}
+
+func TestVanishedTabRefocusesNeighbour(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	a, b := dial(t), dial(t)
+	a.hello()
+	b.hello()
+	first := a.newTab("command", "sleep", "60")
+	second := a.newTab("command", "sleep", "60")
+	third := a.newTab("command", "sleep", "60")
+	for _, c := range []*testClient{a, b} {
+		c.show(second, 70, 20, second)
+		c.next("a screen of the second tab", func(m protocol.Message) bool { return m.Type == protocol.TypeScreen && m.Tab == second })
+	}
+
+	// The next by order takes over.
+	a.send(protocol.Message{Type: protocol.TypeClose, Tab: second})
+	for _, c := range []*testClient{a, b} {
+		tabs := c.next("tabs without the second tab", func(m protocol.Message) bool {
+			return m.Type == protocol.TypeTabs && len(m.Tabs) == 2
+		})
+		if got := tabIDs(tabs.Tabs); !reflect.DeepEqual(got, []string{first, third}) {
+			t.Fatalf("tabs %v", got)
+		}
+		s := c.next("a screen", isType(protocol.TypeScreen))
+		if s.Tab != third || s.Focused != third || !s.Full || s.Rows != 20 {
+			t.Fatalf("screen %+v, want a full 20-row screen of the third tab with focus", s)
+		}
+	}
+
+	// With nothing after it, the previous one does.
+	a.send(protocol.Message{Type: protocol.TypeClose, Tab: third})
+	for _, c := range []*testClient{a, b} {
+		c.next("tabs with only the first tab", func(m protocol.Message) bool {
+			return m.Type == protocol.TypeTabs && reflect.DeepEqual(tabIDs(m.Tabs), []string{first})
+		})
+		s := c.next("a screen", isType(protocol.TypeScreen))
+		if s.Tab != first || s.Focused != first || !s.Full {
+			t.Fatalf("screen %+v, want a full screen of the first tab with focus", s)
+		}
+	}
+
+	// With none left, tabs is empty and no screen follows.
+	a.send(protocol.Message{Type: protocol.TypeClose, Tab: first})
+	for _, c := range []*testClient{a, b} {
+		c.next("empty tabs", func(m protocol.Message) bool { return m.Type == protocol.TypeTabs && len(m.Tabs) == 0 })
+	}
+	time.Sleep(200 * time.Millisecond)
+	for _, c := range []*testClient{a, b} {
+		for len(c.msgs) > 0 {
+			if m := <-c.msgs; m.Type == protocol.TypeScreen {
+				t.Fatalf("a screen after the last tab went: %+v", m)
+			}
+		}
+	}
+}
+
+func TestFloodStaysResponsive(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	big := filepath.Join(dir, "big")
+	var sb strings.Builder
+	for i := 0; sb.Len() < 5<<20; i++ {
+		fmt.Fprintf(&sb, "flood line %d with some more text to fill it out\n", i)
+	}
+	if err := os.WriteFile(big, []byte(sb.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := dial(t)
+	c.hello()
+	flood := c.newTab("command", "sh", "-c", "sleep 0.5; cat "+big+"; echo flood done; sleep 60")
+	echo := c.newTab("command", "cat")
+	c.show(echo, 80, 24, flood, echo)
+	c.waitScreen(flood, "the flood to start", func(rows []string) bool {
+		return strings.Contains(strings.Join(rows, "\n"), "flood line")
+	})
+	start := time.Now()
+	c.typeText(echo, "z")
+	c.waitScreen(echo, "the key to come back", func(rows []string) bool { return strings.Contains(strings.Join(rows, ""), "z") })
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("a key took %v to come back during the flood", took)
+	}
+	if hasRow(c.screenText(flood), "flood done") {
+		t.Fatal("the flood had finished before the key, so this didn't test a key during it")
+	}
+	c.waitScreen(flood, "the flood to finish", func(rows []string) bool { return hasRow(rows, "flood done") })
+
+	c.mu.Lock()
+	times := c.times[flood]
+	c.mu.Unlock()
+	// At most one screen per 16 ms: the gaps between them add up to no less
+	// than 16 ms each, allowing for one arriving late against the next.
+	span := times[len(times)-1].Sub(times[0])
+	if most := int(span/screenEvery) + 2; len(times) > most {
+		t.Fatalf("%d screens in %v, more than one per %v", len(times), span, screenEvery)
+	}
+}
+
+func TestEmojiInLastColumnSendsWholeRow(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	id := c.newTab("command", "sh", "-c", `sleep 1; printf '\033[H\033[2J%18s\360\237\230\200' a; sleep 0.5; printf '\rB'; sleep 60`)
+	c.show(id, 20, 5, id)
+	c.waitScreen(id, "the emoji", func(rows []string) bool { return len(rows) > 0 && strings.HasSuffix(rows[0], "a😀") })
+	diff := c.next("the row's change", func(m protocol.Message) bool {
+		return m.Type == protocol.TypeScreen && !m.Full && strings.Contains(m.Lines[0], "B")
+	})
+	row := ansiSeq.ReplaceAllString(diff.Lines[0], "")
+	if want := "B" + strings.Repeat(" ", 16) + "a😀"; row != want {
+		t.Fatalf("row 0 sent as %q, want the whole row %q", row, want)
+	}
+}
+
+func TestSizingFollowsLastUser(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	a, b := dial(t), dial(t)
+	a.hello()
+	b.hello()
+	id := a.newTab("shell")
+	a.show(id, 72, 29, id)
+	a.next("a screen", isType(protocol.TypeScreen))
+	a.typeText(id, "clear; stty size\r")
+	a.waitScreen(id, "29 72", func(rows []string) bool { return len(rows) == 29 && hasRow(rows, "29 72") })
+
+	b.show(id, 52, 19, id)
+	b.next("a screen", isType(protocol.TypeScreen))
+	b.typeText(id, "clear; stty size\r")
+	b.waitScreen(id, "19 52", func(rows []string) bool { return len(rows) == 19 && hasRow(rows, "19 52") })
+	// A's copy follows the tab's new size too.
+	a.waitScreen(id, "A's screen at 19 rows", func(rows []string) bool { return len(rows) == 19 })
+}
+
+// holderRunning reports whether tab id's holder process is running.
+func holderRunning(id string) bool {
+	return exec.Command("pgrep", "-f", "hold --id "+id+" ").Run() == nil
+}
+
+func TestRestartLeavesHoldersShutdownStopsThem(t *testing.T) {
+	dir := setup(t)
+	srv := runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	ids := []string{c.newTab("command", "sleep", "60"), c.newTab("shell")}
+	c.send(protocol.Message{Type: protocol.TypeRestart})
+	waitRun(t, srv)
+	time.Sleep(200 * time.Millisecond)
+	for _, id := range ids {
+		if !holderRunning(id) {
+			t.Fatalf("restart stopped the holder of %s", id)
+		}
+	}
+
+	srv = runServer(t, dir)
+	c = dial(t)
+	if got := tabIDs(c.hello()); len(got) != 2 {
+		t.Fatalf("tabs %v after restart, want both", got)
+	}
+	c.send(protocol.Message{Type: protocol.TypeShutdown})
+	waitRun(t, srv)
+	for _, id := range ids {
+		if holderRunning(id) {
+			t.Fatalf("shutdown left the holder of %s running", id)
+		}
+	}
+	if recs := saved(t); len(recs) != 0 {
+		t.Fatalf("tabs.json after shutdown has %v", savedIDs(recs))
+	}
+	if _, err := os.Stat(paths.Socket()); err == nil {
+		t.Fatal("the socket was left behind")
+	}
+}
+
+func TestRestartDuringStartKeepsEveryRecord(t *testing.T) {
+	dir := setup(t)
+	fakeClaude(t, dir)
+	if err := store.Save(paths.Tabs(), threeClaudes(dir)); err != nil {
+		t.Fatal(err)
+	}
+	srv := runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	c.send(protocol.Message{Type: protocol.TypeRestart}) // Start restores Claude tabs 1.5 s apart
+	waitRun(t, srv)
+	if got := savedIDs(saved(t)); !reflect.DeepEqual(got, []string{"c1", "c2", "c3"}) {
+		t.Fatalf("saved %v", got)
+	}
+
+	// The earliest a restart can come: ctx has already ended when Run
+	// starts, so it detaches straight away, before Start has brought back
+	// a single tab.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := Run(ctx, paths.Socket(), testSettings, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if got := savedIDs(saved(t)); !reflect.DeepEqual(got, []string{"c1", "c2", "c3"}) {
+		t.Fatalf("saved %v after a restart as Run started", got)
+	}
+}
+
+func TestSecondServerRefusedWhileFirstAnswers(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	dial(t)
+	err := Run(context.Background(), paths.Socket(), testSettings, "test")
+	if err == nil {
+		t.Fatal("a second server ran on a socket the first one answers on")
+	}
+	// The first is still there.
+	c := dial(t)
+	c.hello()
+}
+
+func TestStaleSocketIsReplaced(t *testing.T) {
+	dir := setup(t)
+	ln, err := net.Listen("unix", paths.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.Close() // the file stays, nothing answers
+	runServer(t, dir)
+	c := dial(t)
+	c.hello()
+}

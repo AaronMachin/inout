@@ -38,13 +38,19 @@ var errUnreachable = errors.New("the holder is running but can't be spoken to")
 // other is restored with a new program. Restored Claude tabs start 1.5 s
 // apart, so Start can take a while. Until Start reaches a record it is still
 // saved as it was, and Start stops once DetachAll or CloseAll is called.
-func Start(t *Tabs, records []store.TabRecord) {
+func Start(t *Tabs, records []store.TabRecord) { t.restore(prepareStart(t, records)) }
+
+// prepareStart is the quick part of Start: it takes every record into
+// pending, so a save (DetachAll's included) keeps them all from here on,
+// and prunes the holder files of tabs no record names. It returns the
+// records in Order, for restore to bring back.
+func prepareStart(t *Tabs, records []store.TabRecord) []store.TabRecord {
 	records = slices.Clone(records)
 	slices.SortStableFunc(records, func(a, b store.TabRecord) int { return a.Order - b.Order })
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
-		return
+		return nil
 	}
 	keep := map[string]bool{}
 	for _, rec := range records {
@@ -59,12 +65,18 @@ func Start(t *Tabs, records []store.TabRecord) {
 	}
 	t.mu.Unlock()
 	pruneHolderFiles(keep)
+	return records
+}
+
+// restore is the slow part of Start: it brings back the records
+// prepareStart took, one at a time, stopping once the Tabs is finished with.
+func (ts *Tabs) restore(records []store.TabRecord) {
 	for _, rec := range records {
-		if !t.startOne(rec) {
+		if !ts.startOne(rec) {
 			return
 		}
 	}
-	t.markDirty()
+	ts.markDirty()
 }
 
 // startOne brings back one of Start's records. It reports false once the

@@ -2,8 +2,10 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -11,15 +13,22 @@ import (
 
 	"github.com/AaronMachin/inout/internal/holder"
 	"github.com/AaronMachin/inout/internal/paths"
+	"github.com/AaronMachin/inout/internal/server"
+	"github.com/AaronMachin/inout/internal/settings"
 )
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: inout hold --id <id> --cols N --rows N --cwd <dir> -- <program...>")
+		fmt.Fprintln(os.Stderr, "usage: inout server | inout hold --id <id> --cols N --rows N --cwd <dir> -- <program...>")
 		os.Exit(2)
 	}
 	var err error
 	switch os.Args[1] {
+	case "server":
+		err = serve()
 	case "hold":
 		err = hold(os.Args[2:])
 	default:
@@ -29,6 +38,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "inout:", err)
 		os.Exit(1)
 	}
+}
+
+// serve runs the server until it is asked to restart or shut down. SIGINT
+// and SIGTERM are a restart: the tabs' programs keep running.
+func serve() error {
+	s, err := settings.Load(paths.Settings())
+	if err != nil {
+		log.Printf("server: %v; using the default settings", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return server.Run(ctx, paths.Socket(), s, version)
 }
 
 // hold runs one tab's holder. It detaches from whatever started it so the tab
