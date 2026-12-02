@@ -81,11 +81,7 @@ func registerModeHandlers(emu *vt.Emulator, s *modeState) {
 // screen and mouse modes as the DECSET sequences the program sent, so x/vt's
 // own state matches ours.
 func (s *modeState) restore(emu *vt.Emulator, m store.Modes) {
-	flags := make([]kitty.Flags, len(m.Kitty))
-	for i, f := range m.Kitty {
-		flags[i] = kitty.Flags(f)
-	}
-	s.kitty.Restore(flags)
+	s.restoreKitty(m.Kitty)
 	if m.AltScreen {
 		emu.WriteString("\x1b[?1049h")
 	}
@@ -94,6 +90,15 @@ func (s *modeState) restore(emu *vt.Emulator, m store.Modes) {
 			emu.WriteString(fmt.Sprintf("\x1b[?%dh", mode))
 		}
 	}
+}
+
+// restoreKitty replaces the kitty stack with a saved snapshot.
+func (s *modeState) restoreKitty(saved []int) {
+	flags := make([]kitty.Flags, len(saved))
+	for i, f := range saved {
+		flags[i] = kitty.Flags(f)
+	}
+	s.kitty.Restore(flags)
 }
 
 // snapshot is the modes to save with the tab's record.

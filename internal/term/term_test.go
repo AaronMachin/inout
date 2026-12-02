@@ -150,12 +150,12 @@ func TestModesSurviveReattach(t *testing.T) {
 	tm.Detach()
 	select {
 	case <-tm.Detached():
-	case <-time.After(2 * time.Second):
-		t.Fatal("Detached not closed after Detach")
+		t.Fatal("Detached closed after a deliberate Detach, as if the holder had died")
+	default:
 	}
 
 	tm2, c2 := attach(t, sock, 80, 24, saved)
-	if !c2.Hello().Wrapped {
+	if !ringWrapped(c2) {
 		t.Fatal("the holder says its ring has not wrapped after 9 MB")
 	}
 	waitFor(t, tm2, 60*time.Second, "the replay", screenHas(tm2, "DONE"))
@@ -173,10 +173,38 @@ func TestModesNotDoubledWhenRingHasNotWrapped(t *testing.T) {
 	tm.Detach()
 
 	tm2, c2 := attach(t, sock, 80, 24, saved)
-	if c2.Hello().Wrapped {
+	if ringWrapped(c2) {
 		t.Fatal("the holder says its ring has wrapped after a few bytes")
 	}
 	waitFor(t, tm2, 2*time.Second, "the replayed push", func() bool { return len(tm2.Modes().Kitty) > 0 })
+	if k := tm2.Modes().Kitty; len(k) != 1 {
+		t.Fatalf("kitty stack after reattaching = %v, want one entry", k)
+	}
+	typeText(tm2, "go")
+	tm2.SendKey(uv.Key{Code: uv.KeyEnter})
+	waitFor(t, tm2, 2*time.Second, "the program's single pop to turn the flags off", func() bool {
+		return len(tm2.Modes().Kitty) == 0
+	})
+}
+
+// Once the ring has wrapped the saved flags are restored, but a push that is
+// still in the replay must not be stacked on top of them.
+func TestModesNotDoubledWhenPushIsInWrappedReplay(t *testing.T) {
+	script := `yes 0123456789012345678901234567890123456789012345678901234567890123456789 | head -c 9437184; printf '\033[>1u'; echo; echo DO''NE; read x; printf '\033[<u'; exec cat -v`
+	sock := startHolder(t, 80, 24, "sh", "-c", script)
+	tm, _ := attach(t, sock, 80, 24, store.Modes{})
+	waitFor(t, tm, 60*time.Second, "the end of the output", screenHas(tm, "DONE"))
+	saved := tm.Modes()
+	if len(saved.Kitty) != 1 {
+		t.Fatalf("saved kitty stack = %v, want one entry", saved.Kitty)
+	}
+	tm.Detach()
+
+	tm2, c2 := attach(t, sock, 80, 24, saved)
+	if !ringWrapped(c2) {
+		t.Fatal("the holder says its ring has not wrapped after 9 MB")
+	}
+	waitFor(t, tm2, 60*time.Second, "the replay", screenHas(tm2, "DONE"))
 	if k := tm2.Modes().Kitty; len(k) != 1 {
 		t.Fatalf("kitty stack after reattaching = %v, want one entry", k)
 	}
@@ -298,5 +326,50 @@ func TestInfo(t *testing.T) {
 	}
 	if pid <= 0 || name != "sh" || cwd == "" {
 		t.Fatalf("Info() = %d, %q, %q; want the shell's pid, sh and its folder", pid, name, cwd)
+	}
+}
+
+func ringWrapped(c *holder.Conn) bool {
+	w := c.Hello().Wrapped
+	return w == nil || *w
+}
+
+// Wide and combined characters near the last column keep every later cell
+// where it belongs, on screen and once scrolled into history.
+func TestWideAndCombiningCharactersStayAligned(t *testing.T) {
+	// Row A: 39 zeros then 中, which doesn't fit and wraps whole.
+	// Row B: 38 zeros then e + U+0301 (one cell) then z in the last column.
+	script := `printf '%039d\344\270\255a\n' 0; printf '%038de\314\201z\n' 0; seq 1 20; exec cat`
+	sock := startHolder(t, 40, 10, "sh", "-c", script)
+	tm, _ := attach(t, sock, 40, 10, store.Modes{})
+	waitFor(t, tm, 2*time.Second, "the numbers", screenHas(tm, "20"))
+	if tm.HistoryLen() < 4 {
+		t.Fatalf("HistoryLen() = %d, want the test rows scrolled into history", tm.HistoryLen())
+	}
+	rows := tm.PlainLines(0, 3)
+	want := []Plain{
+		{Text: strings.Repeat("0", 39), Wrapped: false}, // the last column is left blank
+		{Text: "中a"},
+		{Text: strings.Repeat("0", 38) + "e\u0301z", Wrapped: true},
+	}
+	for i, w := range want {
+		if rows[i].Text != w.Text || rows[i].Wrapped != w.Wrapped {
+			t.Fatalf("history row %d = %+v, want %+v", i, rows[i], w)
+		}
+	}
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	sb := tm.emu.Scrollback()
+	if c := sb.CellAt(0, 1); c == nil || c.Content != "中" || c.Width != 2 {
+		t.Fatalf("history cell (0,1) = %+v, want 中 two cells wide", c)
+	}
+	if c := sb.CellAt(2, 1); c == nil || c.Content != "a" {
+		t.Fatalf("history cell (2,1) = %+v, want a straight after 中", c)
+	}
+	if c := sb.CellAt(38, 2); c == nil || c.Content != "e\u0301" || c.Width != 1 {
+		t.Fatalf("history cell (38,2) = %+v, want e with its accent in one cell", c)
+	}
+	if c := sb.CellAt(39, 2); c == nil || c.Content != "z" {
+		t.Fatalf("history cell (39,2) = %+v, want z in the last column", c)
 	}
 }

@@ -5,8 +5,10 @@ package term
 
 import (
 	"encoding/json"
+	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AaronMachin/inout/internal/holder"
@@ -39,9 +41,11 @@ type Term struct {
 
 	conn *holder.Conn
 
-	changed  chan struct{}
-	exited   chan int
-	detached chan struct{}
+	changed   chan struct{}
+	exited    chan int
+	detached  chan struct{}
+	detaching atomic.Bool   // Detach was called, so the connection ending isn't the holder dying
+	done      chan struct{} // closed when readFrames returns
 
 	infoMu   sync.Mutex
 	infoCh   chan []byte
@@ -56,19 +60,30 @@ type holderInfo struct {
 }
 
 // Attach builds the tab's terminal from what the holder on c sends: the
-// replay, then live output. When the holder's ring has dropped its oldest
-// output, the saved modes m go in first, since the replay may no longer hold
-// the sequences that set them; otherwise the replay sets them itself and
-// restoring m too would apply them twice (a kitty push would be stacked
-// twice). Bytes the emulator sends back to the program (key presses, query
-// replies) go to the holder as Input.
+// replay, then live output. Bytes the emulator sends back to the program
+// (key presses, query replies) go to the holder as Input.
+//
+// When the holder's ring has not wrapped, the replay is the program's whole
+// output and sets every mode itself, so m is not used. When it has wrapped
+// (or the holder doesn't say), the replay may have lost the sequences that
+// set them: the alternate screen and mouse modes from m go in before the
+// replay, and the kitty stack is overwritten with m's snapshot after it,
+// so a push that is still in the replay isn't stacked on top of the saved one.
 func Attach(c *holder.Conn, cols, rows, scrollback int, m store.Modes) *Term {
-	if !c.Hello().Wrapped {
+	wrapped := c.Hello().Wrapped == nil || *c.Hello().Wrapped
+	var kittyAfterReplay []int
+	if wrapped {
+		kittyAfterReplay = m.Kitty
+		if kittyAfterReplay == nil {
+			kittyAfterReplay = []int{}
+		}
+		m.Kitty = nil
+	} else {
 		m = store.Modes{}
 	}
 	t := newTerm(cols, rows, scrollback, m, func(p []byte) { c.Send(holder.Input, p) })
 	t.conn = c
-	go t.readFrames()
+	go t.readFrames(kittyAfterReplay)
 	return t
 }
 
@@ -80,6 +95,7 @@ func newTerm(cols, rows, scrollback int, m store.Modes, send func([]byte)) *Term
 		changed:  make(chan struct{}, 1),
 		exited:   make(chan int, 1),
 		detached: make(chan struct{}),
+		done:     make(chan struct{}),
 		infoCh:   make(chan []byte, 1),
 	}
 	if scrollback > 0 {
@@ -109,12 +125,21 @@ func (t *Term) pumpInput(send func([]byte)) {
 	}
 }
 
-func (t *Term) readFrames() {
+// readFrames applies what the holder sends. kittyAfterReplay, when not nil,
+// replaces the kitty stack once the replay (the first Output) is applied.
+func (t *Term) readFrames(kittyAfterReplay []int) {
+	defer close(t.done)
 	gotExit := false
+	replayed := false
 	for f := range t.conn.Frames() {
 		switch f.Type {
 		case holder.Output:
-			t.output(f.Payload)
+			if replayed || kittyAfterReplay == nil {
+				t.output(f.Payload)
+			} else {
+				t.apply(f.Payload, func() { t.modes.restoreKitty(kittyAfterReplay) })
+			}
+			replayed = true
 		case holder.Info:
 			select {
 			case t.infoCh <- f.Payload:
@@ -124,12 +149,18 @@ func (t *Term) readFrames() {
 			var e struct {
 				Code int `json:"code"`
 			}
-			json.Unmarshal(f.Payload, &e)
+			if err := json.Unmarshal(f.Payload, &e); err != nil {
+				log.Printf("term: holder sent an exit code that isn't JSON (%v); reporting -1", err)
+				e.Code = -1
+			}
 			gotExit = true
-			t.exited <- e.Code
+			select {
+			case t.exited <- e.Code:
+			default: // a second Exit; the first one stands
+			}
 		}
 	}
-	if !gotExit {
+	if !gotExit && !t.detaching.Load() {
 		close(t.detached)
 	}
 	t.closeEmulator()
@@ -139,9 +170,16 @@ func (t *Term) readFrames() {
 // the holder's replay, whose ring may have cut a character in two at its
 // start; x/vt's parser drops the leftover continuation bytes rather than
 // drawing them, so the rest of the row stays where it was.
-func (t *Term) output(p []byte) {
+func (t *Term) output(p []byte) { t.apply(p, nil) }
+
+// apply is output, with then (if not nil) run under the same lock straight
+// after the output is written.
+func (t *Term) apply(p []byte, then func()) {
 	t.mu.Lock()
 	t.emu.Write(p)
+	if then != nil {
+		then()
+	}
 	t.mu.Unlock()
 	select {
 	case t.changed <- struct{}{}:
@@ -160,8 +198,8 @@ func (t *Term) Changed() <-chan struct{} { return t.changed }
 // Exited delivers the program's exit code once the holder reports it.
 func (t *Term) Exited() <-chan int { return t.exited }
 
-// Detached is closed when the holder connection drops without an exit code,
-// which means the holder died.
+// Detached is closed when the holder connection drops without an exit code
+// and without Detach being called, which means the holder died.
 func (t *Term) Detached() <-chan struct{} { return t.detached }
 
 // SendKey sends k to the program, kitty-encoded when the program asked for
@@ -350,11 +388,15 @@ func (t *Term) Modes() store.Modes {
 }
 
 // Detach drops the holder connection without hanging up, so the program
-// keeps running and a later Attach can pick it up. Detached is then closed.
+// keeps running and a later Attach can pick it up. Detached is not closed.
+// It returns once the Term has stopped reading from the holder.
 func (t *Term) Detach() {
-	if t.conn != nil {
-		t.conn.Close()
+	if t.conn == nil {
+		return
 	}
+	t.detaching.Store(true)
+	t.conn.Close()
+	<-t.done
 }
 
 // Close asks the holder to hang up the program. The Term keeps running

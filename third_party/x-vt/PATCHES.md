@@ -27,6 +27,8 @@ character is lost. Printing 39 `x` then `😀` in 40 columns gave a row of
 was and the emoji starts the next row, which is what xterm and most
 terminals do. Autowrap off keeps upstream's behaviour, and so does a
 character wider than the whole screen (`x > 0` stops it wrapping forever).
+The wrap uses the screen's width, not left and right margins set with
+DECSLRM, the same as upstream's own pending wrap does.
 
 Covered by `TestWideCharacterWrapsWhole` in `internal/term`. Upstream's own
 tests still pass with the patch (`go test ./...` in this directory).

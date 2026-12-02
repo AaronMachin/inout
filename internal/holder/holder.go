@@ -217,7 +217,8 @@ func (h *holder) attach(nc net.Conn) {
 	h.client = c
 	replay := h.ring.Bytes()
 	hello := h.hello
-	hello.Wrapped = h.ring.Wrapped()
+	wrapped := h.ring.Wrapped()
+	hello.Wrapped = &wrapped
 	c.wmu.Lock()
 	h.mu.Unlock()
 	if old != nil {
