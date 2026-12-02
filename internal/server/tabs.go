@@ -303,11 +303,22 @@ func (ts *Tabs) DetachAll() {
 	ts.mu.Unlock()
 	for _, e := range entries {
 		close(e.stop)
-		<-e.done
 		ts.mu.Lock()
 		tm := e.tab.Term
 		ts.mu.Unlock()
+		// Let go of the holder before waiting for watch: a holder that has
+		// stopped reading leaves watch (asking it for Info) waiting on the
+		// connection, and closing the connection ends that wait.
 		tm.Detach()
+		<-e.done
+		ts.mu.Lock()
+		if e.tab.Term != tm { // watch reconnected meanwhile
+			tm = e.tab.Term
+			ts.mu.Unlock()
+			tm.Detach()
+		} else {
+			ts.mu.Unlock()
+		}
 		m := tm.Modes() // a change watch hadn't seen yet
 		ts.mu.Lock()
 		e.tab.Record.Modes = m

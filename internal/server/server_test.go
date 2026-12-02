@@ -90,6 +90,10 @@ func dial(t *testing.T) *testClient {
 		nc, err = net.Dial("unix", paths.Socket())
 		return err == nil
 	})
+	return newTestClient(t, nc)
+}
+
+func newTestClient(t *testing.T, nc net.Conn) *testClient {
 	c := &testClient{t: t, conn: nc, enc: protocol.NewEncoder(nc), msgs: make(chan protocol.Message, 100000),
 		screens: map[string][]string{}, times: map[string][]time.Time{}}
 	t.Cleanup(func() { nc.Close() })
@@ -334,15 +338,15 @@ func TestVanishedTabRefocusesNeighbour(t *testing.T) {
 	a.hello()
 	b.hello()
 	first := a.newTab("command", "sleep", "60")
-	second := a.newTab("command", "sleep", "60")
+	second := a.newTab("command", "sh", "-c", "read x") // exits on Enter
 	third := a.newTab("command", "sleep", "60")
 	for _, c := range []*testClient{a, b} {
 		c.show(second, 70, 20, second)
 		c.next("a screen of the second tab", func(m protocol.Message) bool { return m.Type == protocol.TypeScreen && m.Tab == second })
 	}
 
-	// The next by order takes over.
-	a.send(protocol.Message{Type: protocol.TypeClose, Tab: second})
+	// Its program exits, and the next by order takes over.
+	a.typeText(second, "\r")
 	for _, c := range []*testClient{a, b} {
 		tabs := c.next("tabs without the second tab", func(m protocol.Message) bool {
 			return m.Type == protocol.TypeTabs && len(m.Tabs) == 2
@@ -553,4 +557,133 @@ func TestStaleSocketIsReplaced(t *testing.T) {
 	runServer(t, dir)
 	c := dial(t)
 	c.hello()
+}
+
+// pipeClient connects a test client to srv without a socket.
+func pipeClient(t *testing.T, srv *Server) *testClient {
+	ours, theirs := net.Pipe()
+	if !srv.addClient(theirs) {
+		t.Fatal("the server refused a client")
+	}
+	return newTestClient(t, ours)
+}
+
+func TestTwoTabsGoingTogetherKeepFocus(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	srv := newServer(ts)
+	t.Cleanup(srv.close)
+	waitForGo := []string{"sh", "-c", "while [ ! -e " + dir + "/go ]; do sleep 0.05; done"}
+	var made []string
+	for _, argv := range [][]string{{"sleep", "60"}, waitForGo, waitForGo} {
+		tab, err := ts.New("command", dir, "", argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, tab.Record.ID)
+	}
+	// The event reader isn't running: the test hands the server its events,
+	// so it can hold both removals back until both programs have gone.
+	handleUntil := func(what string, done func(Event) bool) {
+		t.Helper()
+		timeout := time.After(10 * time.Second)
+		for {
+			select {
+			case e := <-ts.Events():
+				srv.handle(e)
+				if done(e) {
+					return
+				}
+			case <-timeout:
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+	added := 0
+	handleUntil("the tabs to be added", func(e Event) bool {
+		if e.Kind == EventAdded {
+			added++
+		}
+		return added == 3
+	})
+	one, two := pipeClient(t, srv), pipeClient(t, srv)
+	one.hello()
+	two.hello()
+	one.show(made[1], 60, 15, made[1])
+	two.show(made[2], 60, 15, made[2])
+	one.next("a screen", isType(protocol.TypeScreen))
+	two.next("a screen", isType(protocol.TypeScreen))
+
+	// Both programs exit before the server hears of either.
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 10*time.Second, "both programs to exit", func() bool {
+		return reflect.DeepEqual(ids(ts.List()), made[:1])
+	})
+	removed := 0
+	handleUntil("both removals", func(e Event) bool {
+		if e.Kind == EventRemoved {
+			removed++
+		}
+		return removed == 2
+	})
+	for _, c := range []*testClient{one, two} {
+		s := c.next("a screen", isType(protocol.TypeScreen))
+		if s.Tab != made[0] || s.Focused != made[0] || !s.Full {
+			t.Fatalf("screen %+v, want a full screen of the first tab with focus", s)
+		}
+	}
+}
+
+func TestWrongVersionAlwaysGetsItsError(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	for range 20 {
+		c := dial(t)
+		c.send(protocol.Message{Type: protocol.TypeHello, Version: protocol.Version + 1})
+		m := c.next("the error", func(protocol.Message) bool { return true })
+		if m.Type != protocol.TypeError || !strings.Contains(m.Text, "protocol version") {
+			t.Fatalf("got %+v, want the version error", m)
+		}
+		c.conn.Close()
+	}
+}
+
+// TestStuckTabHoldsUpNothingElse stops a tab's holder, so the server's
+// writes to it fill the socket and block, then pastes a lot into it.
+func TestStuckTabHoldsUpNothingElse(t *testing.T) {
+	dir := setup(t)
+	srv := runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	stuck := c.newTab("command", "sleep", "600")
+	other := c.newTab("shell")
+	c.show(stuck, 80, 24, stuck)
+	c.next("a screen", isType(protocol.TypeScreen))
+	pid := holderPID(t, stuck)
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGCONT) })
+	c.send(protocol.Message{Type: protocol.TypePaste, Tab: stuck, Text: strings.Repeat("x", 4<<20)})
+	c.typeText(stuck, "more")
+
+	// The window shows both, at a new size, and types into the other one.
+	c.show(other, 70, 20, stuck, other)
+	c.typeText(other, "echo ok\r")
+	c.waitScreen(other, "ok in the other tab", func(rows []string) bool { return hasRow(rows, "ok") })
+
+	// Long enough for the tab's watcher to ask the stuck holder for its
+	// folder (every 2 s), which waits too.
+	time.Sleep(2500 * time.Millisecond)
+	start := time.Now()
+	c.send(protocol.Message{Type: protocol.TypeRestart})
+	waitRun(t, srv)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("restart took %v", took)
+	}
+	if syscall.Kill(pid, 0) != nil {
+		t.Fatal("restart stopped the stuck tab's holder")
+	}
 }

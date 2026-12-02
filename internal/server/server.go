@@ -107,17 +107,26 @@ type Server struct {
 	mu      sync.Mutex // guards the fields below; never held across a Term call
 	clients map[*client]bool
 	nextID  int
-	order   []string            // tab ids by order, as last announced
-	sizes   map[string]*tabSize // each tab's size, as last set
+	order   []string             // tab ids by order, including removed tabs whose event is still to come
+	inputs  map[string]*tabInput // each tab's input goroutine
 }
 
-// tabSize is a tab's size, as the server last set it. Its lock is held
-// across the Resize, so two clients resizing at once leave the tab at the
-// size recorded.
-type tabSize struct {
-	mu         sync.Mutex
-	term       *term.Term // the Term the size is for: a new one starts at the default
-	cols, rows int
+// inputQueue is how many things may wait for one tab's input goroutine.
+// More than that and the tab isn't taking them: the newest is dropped.
+const inputQueue = 256
+
+// tabInput runs what is sent to one tab (keys, pastes, wheel notches,
+// resizes, history reads) in order, in its own goroutine, so a tab that
+// stops taking input holds up only itself: never a window's reader, and
+// never another tab.
+type tabInput struct {
+	id   string
+	ops  chan func(*tabInput)
+	stop chan struct{} // closed when the tab goes
+
+	// Only the goroutine touches these.
+	term       *term.Term // the Term the size is for
+	cols, rows int        // 0×0 for a Term not yet sized: Attach sizes only the emulator, not the pty
 }
 
 func newServer(tabs *Tabs) *Server {
@@ -126,7 +135,7 @@ func newServer(tabs *Tabs) *Server {
 		stopping: make(chan int, 1),
 		done:     make(chan struct{}),
 		clients:  map[*client]bool{},
-		sizes:    map[string]*tabSize{},
+		inputs:   map[string]*tabInput{},
 	}
 }
 
@@ -137,21 +146,28 @@ func (s *Server) accept(ln net.Listener) {
 		if err != nil {
 			return
 		}
-		s.mu.Lock()
-		select {
-		case <-s.done:
-			s.mu.Unlock()
-			nc.Close()
-			continue
-		default:
-		}
-		s.nextID++
-		c := newClient(s, nc, fmt.Sprintf("client-%d", s.nextID))
-		s.clients[c] = true
-		s.wg.Add(1)
-		s.mu.Unlock()
-		go func() { defer s.wg.Done(); c.serve() }()
+		s.addClient(nc)
 	}
+}
+
+// addClient serves a new connection. It reports false, having closed it,
+// once the server has stopped serving.
+func (s *Server) addClient(nc net.Conn) bool {
+	s.mu.Lock()
+	select {
+	case <-s.done:
+		s.mu.Unlock()
+		nc.Close()
+		return false
+	default:
+	}
+	s.nextID++
+	c := newClient(s, nc, fmt.Sprintf("client-%d", s.nextID))
+	s.clients[c] = true
+	s.wg.Add(1)
+	s.mu.Unlock()
+	go func() { defer s.wg.Done(); c.serve() }()
+	return true
 }
 
 // stop asks Run to stop. The first request wins.
@@ -222,10 +238,15 @@ func (s *Server) handle(e Event) {
 	}
 	s.mu.Lock()
 	before := s.order
-	s.order = ids
+	gone := ""
 	if e.Kind == EventRemoved {
-		delete(s.sizes, e.Tab)
+		gone = e.Tab
+		if in := s.inputs[gone]; in != nil {
+			close(in.stop)
+			delete(s.inputs, gone)
+		}
 	}
+	s.order = nextOrder(before, ids, gone)
 	clients := s.clientList()
 	s.mu.Unlock()
 
@@ -241,21 +262,46 @@ func (s *Server) handle(e Event) {
 		}
 	case EventAdded, EventChanged:
 		// A tab restored after its clients showed it, or reconnected to a
-		// new Term at the default size, takes the size it is shown at. In
-		// its own goroutine: a Resize waits on the tab, and one stuck tab
-		// must not hold up every client's events.
-		go s.fit(e.Tab)
+		// new Term, takes the size it is shown at.
+		s.fit(e.Tab)
 		for _, c := range clients {
 			c.redraw(e.Tab)
 		}
 	}
 }
 
+// nextOrder is the order after an event: the listed tabs (now, by order),
+// keeping in place the tabs that have gone from the list but whose removal
+// is still to be handled, so their neighbours can still be found. gone is
+// the tab whose removal is being handled, if any.
+func nextOrder(before, now []string, gone string) []string {
+	out := slices.Clone(now)
+	for i, id := range before {
+		if id == gone || slices.Contains(out, id) {
+			continue
+		}
+		// Put it after the nearest tab before it that is still in out.
+		at := 0
+		for j := i - 1; j >= 0; j-- {
+			if k := slices.Index(out, before[j]); k >= 0 {
+				at = k + 1
+				break
+			}
+		}
+		out = slices.Insert(out, at, id)
+	}
+	return out
+}
+
 // neighbour is the tab to move to when gone goes: the next one by order that
-// is still there, else the previous one; "" when none is left.
+// is still listed, else the previous one, else (when gone was never in the
+// order) the first listed; "" when none is left.
 func neighbour(before, now []string, gone string) string {
 	at := slices.Index(before, gone)
 	if at < 0 {
+		if len(now) > 0 {
+			return now[0]
+		}
 		return ""
 	}
 	for _, id := range before[at+1:] {
@@ -280,44 +326,110 @@ func tabsMessage(list []*Tab) protocol.Message {
 	return protocol.Message{Type: protocol.TypeTabs, Tabs: infos}
 }
 
-// fit sizes tab id to how its last user shows it, or failing that, how any
+// fit sizes tab id as its last user shows it, or failing that, as any
 // client shows it.
 func (s *Server) fit(id string) {
 	tab := s.tabs.Get(id)
 	if tab == nil {
 		return
 	}
-	var cols, rows int
-	for _, c := range s.clientsNow() {
-		if w, h, ok := c.shownSize(id); ok && (cols == 0 || c.name == tab.LastUser) {
-			cols, rows = w, h
+	clients := s.clientsNow()
+	for _, c := range clients {
+		if c.name == tab.LastUser {
+			if cols, rows, ok := c.shownSize(id); ok {
+				s.resize(id, cols, rows, nil)
+				return
+			}
 		}
 	}
-	if cols > 0 {
-		s.resize(tab, cols, rows)
+	for _, c := range clients {
+		if cols, rows, ok := c.shownSize(id); ok {
+			s.resize(id, cols, rows, nil)
+			return
+		}
 	}
 }
 
-// resize sets tab's size, unless it is that size already, and has every
-// client showing it redraw it.
-func (s *Server) resize(tab *Tab, cols, rows int) {
-	id := tab.Record.ID
+// resize sizes tab id in its input goroutine, unless it is that size
+// already, and has every client showing it redraw it. then, when not nil,
+// runs after, whether or not the tab was resized (or the resize was dropped).
+func (s *Server) resize(id string, cols, rows int, then func()) {
+	queued := s.input(id, "a resize", func(in *tabInput) {
+		in.resize(s, cols, rows)
+		if then != nil {
+			then()
+		}
+	})
+	if !queued && then != nil {
+		then()
+	}
+}
+
+// input queues op for tab id's input goroutine, starting it if need be. It
+// reports false, having logged that what was dropped, when the tab's queue
+// is full or there is no such tab.
+func (s *Server) input(id, what string, op func(*tabInput)) bool {
+	if s.tabs.Get(id) == nil {
+		return false
+	}
 	s.mu.Lock()
-	sz := s.sizes[id]
-	if sz == nil || sz.term != tab.Term {
-		sz = &tabSize{term: tab.Term, cols: defaultCols, rows: defaultRows}
-		s.sizes[id] = sz
+	select {
+	case <-s.done:
+		s.mu.Unlock()
+		return false
+	default:
+	}
+	in := s.inputs[id]
+	if in == nil {
+		in = &tabInput{id: id, ops: make(chan func(*tabInput), inputQueue), stop: make(chan struct{})}
+		s.inputs[id] = in
+		go in.run(s.done)
 	}
 	s.mu.Unlock()
-	sz.mu.Lock()
-	if sz.cols == cols && sz.rows == rows {
-		sz.mu.Unlock()
+	select {
+	case in.ops <- op:
+		return true
+	default:
+		log.Printf("server: tab %s isn't taking input, so %s was dropped", id, what)
+		return false
+	}
+}
+
+func (in *tabInput) run(done <-chan struct{}) {
+	for {
+		select {
+		case <-in.stop:
+			return
+		case <-done:
+			return
+		case op := <-in.ops:
+			op(in)
+		}
+	}
+}
+
+// resize sizes the tab's Term, unless it is that size already.
+func (in *tabInput) resize(s *Server, cols, rows int) {
+	tab := s.tabs.Get(in.id)
+	if tab == nil {
 		return
 	}
-	sz.cols, sz.rows = cols, rows
+	if in.term != tab.Term {
+		in.term, in.cols, in.rows = tab.Term, 0, 0
+	}
+	if in.cols == cols && in.rows == rows {
+		return
+	}
+	in.cols, in.rows = cols, rows
 	tab.Term.Resize(cols, rows)
-	sz.mu.Unlock()
 	for _, c := range s.clientsNow() {
-		c.redraw(id)
+		c.redraw(in.id)
+	}
+}
+
+// withTerm runs f on the tab's current Term, if the tab is still there.
+func (in *tabInput) withTerm(s *Server, f func(*term.Term)) {
+	if tab := s.tabs.Get(in.id); tab != nil {
+		f(tab.Term)
 	}
 }

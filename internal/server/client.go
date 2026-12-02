@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/AaronMachin/inout/internal/protocol"
+	"github.com/AaronMachin/inout/internal/term"
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
@@ -102,7 +104,11 @@ func (c *client) handle(m protocol.Message) bool {
 	switch m.Type {
 	case protocol.TypeHello:
 		if m.Version != protocol.Version {
-			c.fail(m.ID, fmt.Sprintf("this server speaks protocol version %d, not %d", protocol.Version, m.Version))
+			// Written here rather than queued: the client is dropped next,
+			// and this is the only way it learns why.
+			c.conn.SetWriteDeadline(time.Now().Add(time.Second))
+			c.enc.Send(protocol.Message{Type: protocol.TypeError, ID: m.ID,
+				Text: fmt.Sprintf("this server speaks protocol version %d, not %d", protocol.Version, m.Version)})
 			return false
 		}
 		c.send(protocol.Message{Type: protocol.TypeWelcome, Version: protocol.Version})
@@ -117,17 +123,12 @@ func (c *client) handle(m protocol.Message) bool {
 			c.fail(m.ID, "a key message needs a key")
 			return true
 		}
-		if tab := c.useOrFail(m); tab != nil {
-			tab.Term.SendKey(m.Key.UV())
-		}
+		k := m.Key.UV()
+		c.input(m, "a key", func(tm *term.Term) { tm.SendKey(k) })
 	case protocol.TypePaste:
-		if tab := c.useOrFail(m); tab != nil {
-			tab.Term.Paste(m.Text)
-		}
+		c.input(m, "a paste", func(tm *term.Term) { tm.Paste(m.Text) })
 	case protocol.TypeWheel:
-		if tab := c.useOrFail(m); tab != nil {
-			tab.Term.Wheel(m.Up, m.X, m.Y, uv.KeyMod(m.Mod))
-		}
+		c.input(m, "a wheel notch", func(tm *term.Term) { tm.Wheel(m.Up, m.X, m.Y, uv.KeyMod(m.Mod)) })
 	case protocol.TypeHistory:
 		c.history(m)
 	case protocol.TypeNew:
@@ -139,7 +140,9 @@ func (c *client) handle(m protocol.Message) bool {
 			c.fail(m.ID, err.Error())
 		}
 	case protocol.TypeClose:
-		c.srv.tabs.Close(m.Tab)
+		// Close writes to the holder, which a stuck tab may not read: in
+		// its own goroutine, so the reader carries on whatever happens.
+		go c.srv.tabs.Close(m.Tab)
 	case protocol.TypeRename:
 		c.srv.tabs.Rename(m.Tab, m.Name)
 	case protocol.TypeMove:
@@ -179,7 +182,7 @@ func (c *client) show(shown []protocol.ShownTab, focused string) {
 			delete(c.views, id)
 		}
 	}
-	var changed []*view
+	changed := map[string]*view{}
 	for id, st := range want {
 		v := c.views[id]
 		if v == nil {
@@ -188,15 +191,21 @@ func (c *client) show(shown []protocol.ShownTab, focused string) {
 			continue
 		}
 		v.cols, v.rows, v.full = st.Cols, st.Rows, true
-		changed = append(changed, v)
+		changed[id] = v
 	}
 	c.focused = focused
 	c.mu.Unlock()
-	for id := range want {
-		c.use(id) // before the redraw, so the full screen is at the new size
-	}
-	for _, v := range changed {
-		v.redraw()
+	for id, st := range want {
+		if c.srv.tabs.Get(id) != nil {
+			c.srv.tabs.SetLastUser(id, c.name)
+		}
+		v := changed[id]
+		// The redraw comes after the resize, so the full screen is at the new size.
+		c.srv.resize(id, st.Cols, st.Rows, func() {
+			if v != nil {
+				v.redraw()
+			}
+		})
 	}
 }
 
@@ -208,20 +217,12 @@ func (c *client) startView(id string) *view {
 	return v
 }
 
-// useOrFail is use for the tab m names, telling the client when there is no such tab.
-func (c *client) useOrFail(m protocol.Message) *Tab {
-	tab := c.use(m.Tab)
-	if tab == nil {
-		c.fail(m.ID, "no such tab")
-	}
-	return tab
-}
-
-// use makes the client the last user of tab id (the focused tab when id is
-// empty) and sizes the tab as the client shows it. It returns the tab, or
-// nil when there is no such tab.
-func (c *client) use(id string) *Tab {
+// input makes the client the last user of the tab m names (the focused tab
+// when m names none) and has the tab's input goroutine size it as the client
+// shows it and then run f on its Term.
+func (c *client) input(m protocol.Message, what string, f func(*term.Term)) {
 	c.mu.Lock()
+	id := m.Tab
 	if id == "" {
 		id = c.focused
 	}
@@ -230,15 +231,17 @@ func (c *client) use(id string) *Tab {
 		cols, rows = v.cols, v.rows
 	}
 	c.mu.Unlock()
-	tab := c.srv.tabs.Get(id)
-	if tab == nil {
-		return nil
+	if c.srv.tabs.Get(id) == nil {
+		c.fail(m.ID, "no such tab")
+		return
 	}
 	c.srv.tabs.SetLastUser(id, c.name)
-	if cols > 0 {
-		c.srv.resize(tab, cols, rows)
-	}
-	return tab
+	c.srv.input(id, what, func(in *tabInput) {
+		if cols > 0 {
+			in.resize(c.srv, cols, rows)
+		}
+		in.withTerm(c.srv, f)
+	})
 }
 
 // shownSize is the size the client shows tab id at, if it shows it.
@@ -260,9 +263,19 @@ func (c *client) focusedCwd() string {
 	if tab == nil {
 		return ""
 	}
-	_, _, cwd := tab.Term.Info()
-	return cwd
+	got := make(chan string, 1)
+	go func() { _, _, cwd := tab.Term.Info(); got <- cwd }()
+	select {
+	case cwd := <-got:
+		return cwd
+	case <-time.After(infoWait): // a stuck tab: Info waits to write to its holder
+		return ""
+	}
 }
+
+// infoWait is how long new waits for the focused tab's folder: a little
+// longer than Info itself waits for an answer.
+const infoWait = 1500 * time.Millisecond
 
 // vanished deals with tab gone having gone: the client stops showing it, and
 // if it had focus, moves to next at the same size, with a full screen that
@@ -274,6 +287,14 @@ func (c *client) vanished(gone, next string) {
 		close(v.stop)
 		delete(c.views, gone)
 	}
+	// A screen of it still waiting would arrive after the tabs that drop it.
+	c.screens = slices.DeleteFunc(c.screens, func(q *queuedScreen) bool {
+		if q.msg.Tab == gone {
+			close(q.written)
+			return true
+		}
+		return false
+	})
 	if c.focused != gone || c.closed {
 		c.mu.Unlock()
 		return
@@ -341,12 +362,10 @@ func (c *client) runView(v *view) {
 		claim := v.claim
 		v.claim = false
 		c.mu.Unlock()
-		var tab *Tab
-		if claim {
-			tab = c.use(v.tab) // here, not in vanished: resizing waits on the tab
-		} else {
-			tab = c.srv.tabs.Get(v.tab)
+		if claim && !c.claim(v) {
+			return
 		}
+		tab := c.srv.tabs.Get(v.tab)
 		if tab == nil {
 			continue
 		}
@@ -372,11 +391,13 @@ func (c *client) runView(v *view) {
 			continue
 		}
 		q := &queuedScreen{msg: m, written: make(chan struct{})}
-		if !c.queueScreen(q) {
+		if !c.queueScreen(v, q) {
 			return
 		}
 		select {
 		case <-q.written:
+		case <-v.stop:
+			return
 		case <-c.done:
 			return
 		}
@@ -384,9 +405,33 @@ func (c *client) runView(v *view) {
 	}
 }
 
-func (c *client) queueScreen(q *queuedScreen) bool {
+// claim makes the client the last user of v's tab, which it was moved to
+// without a show, and waits for the tab to be sized as v shows it. It
+// reports false when v or the client has stopped meanwhile.
+func (c *client) claim(v *view) bool {
 	c.mu.Lock()
-	if c.closed {
+	cols, rows := v.cols, v.rows
+	c.mu.Unlock()
+	if c.srv.tabs.Get(v.tab) != nil {
+		c.srv.tabs.SetLastUser(v.tab, c.name)
+	}
+	sized := make(chan struct{})
+	c.srv.resize(v.tab, cols, rows, func() { close(sized) })
+	select {
+	case <-sized:
+		return true
+	case <-v.stop:
+		return false
+	case <-c.done:
+		return false
+	}
+}
+
+// queueScreen queues q for the writer, unless v has stopped: a tab no longer
+// shown gets no more screens.
+func (c *client) queueScreen(v *view, q *queuedScreen) bool {
+	c.mu.Lock()
+	if c.closed || c.views[v.tab] != v {
 		c.mu.Unlock()
 		return false
 	}
@@ -475,31 +520,40 @@ func (c *client) write() {
 	}
 }
 
-// history answers a history request: styled scrollback lines, or unstyled
-// rows through the scrollback and then the screen.
+// history answers a history request, from the tab's input goroutine (the
+// Term calls wait on the tab): styled scrollback lines, or unstyled rows
+// through the scrollback and then the screen.
 func (c *client) history(m protocol.Message) {
-	tab := c.srv.tabs.Get(m.Tab)
-	if tab == nil {
+	if c.srv.tabs.Get(m.Tab) == nil {
 		c.fail(m.ID, "no such tab")
 		return
 	}
+	queued := c.srv.input(m.Tab, "a history request", func(in *tabInput) {
+		in.withTerm(c.srv, func(tm *term.Term) { c.send(historyReply(tm, m)) })
+	})
+	if !queued {
+		c.fail(m.ID, "the tab isn't answering")
+	}
+}
+
+func historyReply(tm *term.Term, m protocol.Message) protocol.Message {
 	reply := protocol.Message{Type: protocol.TypeHistory, ID: m.ID, Tab: m.Tab}
 	if m.Plain {
-		screen, _, _ := tab.Term.Screen()
-		reply.Total = tab.Term.HistoryLen() + len(screen)
+		screen, _, _ := tm.Screen()
+		reply.Total = tm.HistoryLen() + len(screen)
 		reply.From = min(max(m.From, 0), reply.Total)
-		for _, p := range tab.Term.PlainLines(reply.From, m.Count) {
+		for _, p := range tm.PlainLines(reply.From, m.Count) {
 			reply.PlainLines = append(reply.PlainLines, protocol.PlainLine{Text: p.Text, Wrapped: p.Wrapped})
 		}
-	} else {
-		reply.Total = tab.Term.HistoryLen()
-		reply.From = min(max(m.From, 0), reply.Total)
-		reply.Lines = map[int]string{}
-		for i, l := range tab.Term.History(reply.From, m.Count) {
-			reply.Lines[reply.From+i] = l
-		}
+		return reply
 	}
-	c.send(reply)
+	reply.Total = tm.HistoryLen()
+	reply.From = min(max(m.From, 0), reply.Total)
+	reply.Lines = map[int]string{}
+	for i, l := range tm.History(reply.From, m.Count) {
+		reply.Lines[reply.From+i] = l
+	}
+	return reply
 }
 
 // drop disconnects the client.
