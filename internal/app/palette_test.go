@@ -189,6 +189,68 @@ func TestPaletteActionDoesWhatItsKeyDoes(t *testing.T) {
 	}
 }
 
+func TestPaletteArgumentsOnlyFromTheColon(t *testing.T) {
+	h := start(t, testSettings(t), 120, 60, threeTabs)
+	h.srv.take()
+	h.press("ctrl+alt+p")
+	typeText(h, "tab left")
+	if indexOfRow(rowsOf(h), "tab left") < 0 {
+		t.Fatal("the query stays whole")
+	}
+	h.press("enter")
+	h.srv.none(t, protocol.TypeRename)
+	// With the : key, a first word that isn't the start of the action's name isn't a command.
+	h.press("ctrl+space", ":")
+	typeText(h, "tab left")
+	h.press("enter")
+	h.srv.none(t, protocol.TypeRename)
+	// And a prefix of it is.
+	h.press("ctrl+space", ":")
+	typeText(h, "ren x")
+	h.press("enter")
+	if r := h.srv.last(t, protocol.TypeRename); r.Name != "x" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestPaletteLeftRightMoveTheQuery(t *testing.T) {
+	for _, vim := range []bool{true, false} {
+		s := testSettings(t)
+		s.Vim = vim
+		h := start(t, s, 120, 40, threeTabs)
+		h.press("ctrl+alt+p")
+		typeText(h, "ab")
+		h.press("left")
+		typeText(h, "x")
+		if got := h.m.palette.input.Value(); got != "axb" {
+			t.Fatalf("vim %v: left: %q", vim, got)
+		}
+		h.press("right", "right")
+		typeText(h, "y")
+		if got := h.m.palette.input.Value(); got != "axby" {
+			t.Fatalf("vim %v: right: %q", vim, got)
+		}
+	}
+}
+
+func TestPaletteHasNoGoToTabActions(t *testing.T) {
+	h := start(t, testSettings(t), 120, 60, threeTabs)
+	h.press("ctrl+alt+p")
+	if strings.Contains(h.plain(), "Go to tab") {
+		t.Fatal("the tab section opens tabs")
+	}
+}
+
+func TestPaletteLeavesAScrolledBackTabAlone(t *testing.T) {
+	h := start(t, testSettings(t), 120, 40, threeTabs)
+	h.press("ctrl+alt+p")
+	h.m.scroll.on = true
+	typeText(h, "ab")
+	if !h.m.scroll.on {
+		t.Fatal("a key typed in the palette sent the tab under it back to live")
+	}
+}
+
 func TestPaletteRenameArgument(t *testing.T) {
 	h := start(t, testSettings(t), 120, 40, threeTabs)
 	h.srv.take()
@@ -386,6 +448,17 @@ func TestPaletteProjectIsTheGitRoot(t *testing.T) {
 	repo := filepath.Join(root, "my-repo")
 	deep := filepath.Join(repo, "pkg", "deep")
 	plain := filepath.Join(root, "plain-dir")
+	tree := filepath.Join(root, "a-worktree")
+	if err := os.MkdirAll(filepath.Join(tree, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A worktree's .git is a file.
+	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitRootName(filepath.Join(tree, "sub")); got != "a-worktree" {
+		t.Fatalf("worktree: %q", got)
+	}
 	for _, d := range []string{filepath.Join(repo, ".git"), deep, plain} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)

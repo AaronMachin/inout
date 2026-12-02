@@ -38,8 +38,11 @@ const (
 type palette struct {
 	input *Input
 	colon bool // opened with : in vim mode, so the prompt is :
-	sel   int  // the highlighted result
-	top   int  // the first visible line of the list
+	// command is set when it was opened with the : key (vim or not): only then
+	// is the text after an action's name its argument.
+	command bool
+	sel     int // the highlighted result
+	top     int // the first visible line of the list
 
 	// insertNav moves for the always-keys only (letters go to the query);
 	// normalNav is vim's moves, used while the query is in normal mode.
@@ -63,10 +66,10 @@ type projectMsg struct{ cwd, name string }
 // takesArgument is the actions that use the text after their name.
 var takesArgument = map[keys.Action]bool{keys.RenameTab: true}
 
-func (m *Model) openPalette(colon bool) tea.Cmd {
+func (m *Model) openPalette(viaColon bool) tea.Cmd {
 	m.mode, m.popupShown = modePalette, false
 	m.palette = &palette{
-		input: NewInput("", m.set.Vim), colon: colon && m.set.Vim,
+		input: NewInput("", m.set.Vim), colon: viaColon && m.set.Vim, command: viaColon,
 		insertNav: keys.NewNav(false), normalNav: keys.NewNav(true),
 	}
 	m.palette.sel = m.paletteBest(m.paletteResults())
@@ -84,11 +87,14 @@ func (m *Model) paletteResults() []palItem {
 		return nil
 	}
 	q := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m.palette.input.Value()), ":"))
-	if first, rest, ok := strings.Cut(q, " "); ok {
+	if first, rest, ok := strings.Cut(q, " "); ok && m.palette.command {
 		if rest = strings.TrimSpace(rest); rest != "" {
 			var out []palItem
 			for _, a := range keys.All() {
-				if s := fuzzy(first, a.Label()); takesArgument[a] && s >= 0 {
+				if !takesArgument[a] || !strings.HasPrefix(strings.ToLower(a.Label()), strings.ToLower(first)) {
+					continue
+				}
+				if s := fuzzy(first, a.Label()); s >= 0 {
 					out = append(out, palItem{section: sectionActions, tab: -1, action: a, label: a.Label(), right: rest, arg: rest, score: s})
 				}
 			}
@@ -106,6 +112,9 @@ func (m *Model) paletteResults() []palItem {
 		}
 	}
 	for _, a := range keys.All() {
+		if a.TabNumber() > 0 {
+			continue // the tab section opens any tab
+		}
 		if s := fuzzy(q, a.Label()); s >= 0 {
 			actions = append(actions, palItem{section: sectionActions, tab: -1, action: a, label: a.Label(),
 				right: m.keymap.KeyFor(a), score: s})
@@ -211,8 +220,8 @@ func (m *Model) paletteKey(msg tea.KeyPressMsg) tea.Cmd {
 // normal mode.
 func (m *Model) paletteNav(k string) (move keys.Move, handled bool) {
 	p := m.palette
-	if k == "enter" || k == "esc" {
-		return 0, false
+	if k == "enter" || k == "esc" || k == "left" || k == "right" {
+		return 0, false // the query's own: left and right move its caret
 	}
 	nav := p.insertNav
 	if m.set.Vim && p.input.Normal() {

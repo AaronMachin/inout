@@ -94,6 +94,8 @@ func (m *Model) keepsScroll(k string) bool {
 	case modeTab:
 		a, ok := m.keymap.Direct(k)
 		return k == m.keymap.Prefix() || ok && a == keys.CopyMode
+	case modePalette:
+		return true // the palette's keys leave the tab under it where it is
 	case modePrefix:
 		a, ok := m.keymap.AfterPrefix(k)
 		return ok && a == keys.CopyMode

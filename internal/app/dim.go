@@ -9,7 +9,7 @@ import (
 )
 
 // Dim lowers the brightness of every foreground and background colour in a
-// rendered view by amount (0.3 takes a third off), and gives plain cells
+// rendered view by amount (0.3 takes 30% off), and gives plain cells
 // the theme's muted colour. It rewrites only colour parameters, so the text
 // and the width of every cell are unchanged. Offers, confirmations and the
 // palette draw over a dimmed screen; the key popup and toasts do not.
