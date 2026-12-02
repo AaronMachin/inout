@@ -2,10 +2,12 @@ package server
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -232,6 +234,9 @@ func TestProgramExitRemovesTabAndExitFile(t *testing.T) {
 	if _, err := os.Stat(paths.HolderExit(id)); !os.IsNotExist(err) {
 		t.Fatalf("exit file still there: %v", err)
 	}
+	if _, err := os.Stat(paths.HolderLog(id)); !os.IsNotExist(err) {
+		t.Fatalf("holder log still there: %v", err)
+	}
 	savedSoon(t, "no tabs", func(r []store.TabRecord) bool { return len(r) == 0 })
 }
 
@@ -295,4 +300,55 @@ func TestKilledHolderIsRestored(t *testing.T) {
 	savedSoon(t, "the restored shell", func(r []store.TabRecord) bool {
 		return len(r) == 1 && r[0].Kind == "shell"
 	})
+}
+
+func TestDetachedWhileHolderAnswersReattaches(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	tab, err := ts.New("command", dir, "", []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tab.Record.ID
+	pid, _, _ := tab.Term.Info()
+	// A second connection takes the holder over, so the server's drops
+	// while the holder carries on: the same thing the server sees when a
+	// holder drops it for reading too slowly.
+	nc, err := net.Dial("unix", paths.HolderSocket(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	eventually(t, 5*time.Second, "the tab to reattach", func() bool {
+		got := ts.Get(id)
+		return got != nil && got.Term != tab.Term
+	})
+	got := ts.Get(id)
+	if got.Record.Kind != "command" || !reflect.DeepEqual(got.Record.Argv, []string{"sleep", "60"}) {
+		t.Fatalf("record changed to %+v: it was restored, not reattached", got.Record)
+	}
+	if p, _, _ := got.Term.Info(); p != pid {
+		t.Fatalf("pid %d, was %d", p, pid)
+	}
+}
+
+func TestEventQueueDropsTabsTheReaderNeverSaw(t *testing.T) {
+	q := idleEventQueue() // nothing delivered, so the test sees all that waits
+	for i := range 1000 {
+		id := strconv.Itoa(i)
+		q.push(Event{EventAdded, id})
+		q.push(Event{EventOutput, id})
+		q.push(Event{EventChanged, id})
+		q.push(Event{EventRemoved, id})
+	}
+	q.push(Event{EventAdded, "kept"})
+	q.push(Event{EventOutput, "kept"})
+	q.push(Event{EventOutput, "kept"})
+	q.mu.Lock()
+	got := slices.Clone(q.pending)
+	q.mu.Unlock()
+	want := []Event{{EventAdded, "kept"}, {EventOutput, "kept"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("pending %v", got)
+	}
 }

@@ -18,7 +18,7 @@ const spawnWait = 2 * time.Second
 
 // SpawnHolder starts a holder for tab id running argv in cwd, detached from
 // the server (its own session, stdin /dev/null, output to the tab's holder
-// log), and returns once its socket answers. The binary is INOUT_BIN when
+// log), and returns once its socket is there. The binary is INOUT_BIN when
 // set, otherwise this executable.
 func SpawnHolder(id string, argv []string, cwd string, cols, rows int) error {
 	socket := paths.HolderSocket(id)
@@ -65,19 +65,27 @@ func SpawnHolder(id string, argv []string, cwd string, cols, rows int) error {
 	stopped := make(chan struct{})
 	go func() { cmd.Wait(); close(stopped) }() // reap it while it's our child
 
+	// Wait for the socket file rather than connecting to it: a holder takes
+	// the newest connection as its server, and a probe whose attach ran
+	// after the real one would push the real one off.
 	deadline := time.Now().Add(spawnWait)
-	for !answers(socket) {
+	for !exists(socket) {
 		select {
 		case <-stopped:
 			return fmt.Errorf("the holder for tab %s stopped before it was ready (see %s)", id, logPath)
 		case <-time.After(20 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
-			cmd.Process.Kill()
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // the holder leads its own process group
 			return fmt.Errorf("the holder for tab %s wasn't ready after %v (see %s)", id, spawnWait, logPath)
 		}
 	}
 	return nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // answers reports whether something is listening on socket.

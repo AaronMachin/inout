@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/AaronMachin/inout/internal/holder"
@@ -21,44 +24,111 @@ const claudeGap = 1500 * time.Millisecond
 // errGone means the tab's program has exited: there is nothing to bring back.
 var errGone = errors.New("the program has exited")
 
+// errUnreachable means the tab's holder is running but this server can't
+// talk to it (a protocol version it doesn't know, or no Hello in time).
+// The program is still running, so the tab must not be restored over it.
+var errUnreachable = errors.New("the holder is running but can't be spoken to")
+
 // Start brings back the saved tabs when the server starts, in Order. A tab
 // whose holder answers is reattached (its program kept running); one whose
-// holder left an exit file is dropped; any other is restored with a new
-// program. Restored Claude tabs start 1.5 s apart, so Start can take a while.
+// holder left an exit file is dropped; one whose holder runs but can't be
+// spoken to is held aside (kept in tabs.json, tried again next Start); any
+// other is restored with a new program. Restored Claude tabs start 1.5 s
+// apart, so Start can take a while. Until Start reaches a record it is still
+// saved as it was, and Start stops once DetachAll or CloseAll is called.
 func Start(t *Tabs, records []store.TabRecord) {
 	records = slices.Clone(records)
 	slices.SortStableFunc(records, func(a, b store.TabRecord) int { return a.Order - b.Order })
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return
+	}
+	keep := map[string]bool{}
 	for _, rec := range records {
-		tm, rec, err := t.bringBack(rec)
-		if err != nil {
-			if !errors.Is(err, errGone) {
-				log.Printf("server: tab %s can't be brought back, dropping it: %v", rec.ID, err)
-			}
-			continue
+		t.pending[rec.ID] = rec
+		keep[rec.ID] = true
+	}
+	for id := range t.tabs {
+		keep[id] = true
+	}
+	for id := range t.heldAside {
+		keep[id] = true
+	}
+	t.mu.Unlock()
+	pruneHolderFiles(keep)
+	for _, rec := range records {
+		if !t.startOne(rec) {
+			return
 		}
-		t.add(rec, tm)
 	}
 	t.markDirty()
 }
 
+// startOne brings back one of Start's records. It reports false once the
+// Tabs is finished with.
+func (ts *Tabs) startOne(saved store.TabRecord) bool {
+	ts.startMu.Lock()
+	defer ts.startMu.Unlock()
+	if ts.isClosed() {
+		return false
+	}
+	tm, rec, launched, err := ts.bringBack(saved)
+	ts.mu.Lock()
+	switch {
+	case errors.Is(err, errUnreachable):
+		delete(ts.pending, rec.ID)
+		ts.heldAside[rec.ID] = saved
+		ts.mu.Unlock()
+		log.Printf("server: tab %s is held aside and will be tried again next start: %v", rec.ID, err)
+		return true
+	case err != nil:
+		delete(ts.pending, rec.ID)
+		ts.mu.Unlock()
+		if !errors.Is(err, errGone) {
+			log.Printf("server: tab %s can't be brought back, dropping it: %v", rec.ID, err)
+		}
+		return true
+	case ts.closed:
+		// DetachAll or CloseAll came while this one was starting: leave its
+		// program running and save the record of what now runs, for the next server.
+		ts.pending[rec.ID] = rec
+		ts.mu.Unlock()
+		tm.Detach()
+		return false
+	}
+	delete(ts.pending, rec.ID)
+	e := ts.insertLocked(rec, tm, launched)
+	ts.mu.Unlock()
+	ts.started(e)
+	return true
+}
+
 // bringBack reconnects to rec's holder, or, when it has gone without an exit
 // file, restores the tab in a new one. It returns errGone when the program
-// exited, having deleted the exit file. The record returned is what now runs.
-func (ts *Tabs) bringBack(rec store.TabRecord) (*term.Term, store.TabRecord, error) {
-	if c, err := holder.Dial(paths.HolderSocket(rec.ID)); err == nil {
-		return term.Attach(c, defaultCols, defaultRows, ts.settings.Scrollback, rec.Modes), rec, nil
+// exited (having deleted the exit file) and errUnreachable when the holder
+// runs but can't be spoken to. The record returned is what now runs, and
+// launched says whether its program was just started.
+func (ts *Tabs) bringBack(rec store.TabRecord) (tm *term.Term, now store.TabRecord, launched bool, err error) {
+	socket := paths.HolderSocket(rec.ID)
+	c, err := holder.Dial(socket)
+	if err == nil {
+		return term.Attach(c, defaultCols, defaultRows, ts.settings.Scrollback, rec.Modes), rec, false, nil
+	}
+	if answers(socket) {
+		return nil, rec, false, fmt.Errorf("%w: %v", errUnreachable, err)
 	}
 	exit := paths.HolderExit(rec.ID)
 	if _, err := os.Stat(exit); err == nil {
 		os.Remove(exit)
-		return nil, rec, errGone
+		return nil, rec, false, errGone
 	}
 	rec = ts.restored(rec)
 	if rec.Kind == "claude" {
 		ts.waitClaudeTurn()
 	}
-	tm, err := ts.launch(rec)
-	return tm, rec, err
+	tm, err = ts.launch(rec)
+	return tm, rec, err == nil, err
 }
 
 // restored is rec as it comes back after its program was lost: Claude tabs
@@ -95,20 +165,53 @@ func (ts *Tabs) waitClaudeTurn() {
 func (ts *Tabs) launch(rec store.TabRecord) (*term.Term, error) {
 	err := SpawnHolder(rec.ID, rec.Argv, rec.Cwd, defaultCols, defaultRows)
 	if err == nil {
-		c, derr := holder.Dial(paths.HolderSocket(rec.ID))
+		c, derr := dialNew(paths.HolderSocket(rec.ID))
 		if derr == nil {
 			return term.Attach(c, defaultCols, defaultRows, ts.settings.Scrollback, store.Modes{}), nil
 		}
 		err = derr
 	}
 	// The holder writes its exit file before it stops answering, so a
-	// program that exited at once has left one.
+	// program that exited at once has left one. Its log stays until the
+	// next Start, so the reason can be read.
 	exit := paths.HolderExit(rec.ID)
 	if _, serr := os.Stat(exit); serr == nil {
 		os.Remove(exit)
 		return nil, fmt.Errorf("%s exited straight away (see %s): %w", rec.Argv[0], paths.HolderLog(rec.ID), errGone)
 	}
 	return nil, err
+}
+
+// dialNew connects to a holder that has just made its socket. The socket
+// file appears a moment before the holder listens on it, so a refused
+// connection is tried again for up to a second.
+func dialNew(socket string) (*holder.Conn, error) {
+	deadline := time.Now().Add(time.Second)
+	for {
+		c, err := holder.Dial(socket)
+		if err == nil || !errors.Is(err, syscall.ECONNREFUSED) || time.Now().After(deadline) {
+			return c, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// pruneHolderFiles deletes holder logs and exit files of tabs not in keep.
+// Sockets are left alone: one that answers belongs to a running program.
+func pruneHolderFiles(keep map[string]bool) {
+	dir := filepath.Dir(paths.HolderLog("x"))
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, f := range files {
+		name := f.Name()
+		for _, ext := range []string{".log", ".exit"} {
+			if id, ok := strings.CutSuffix(name, ext); ok && !keep[id] {
+				os.Remove(filepath.Join(dir, name))
+			}
+		}
+	}
 }
 
 // usableDir is dir if it is a folder that exists, otherwise $HOME.

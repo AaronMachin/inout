@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AaronMachin/inout/internal/holder"
 	"github.com/AaronMachin/inout/internal/paths"
 	"github.com/AaronMachin/inout/internal/store"
 )
@@ -94,8 +97,15 @@ func TestStartDropsExitedRecord(t *testing.T) {
 	if err := store.Save(paths.Tabs(), recs); err != nil {
 		t.Fatal(err)
 	}
+	stray := paths.HolderLog("stray1")
+	if err := os.WriteFile(stray, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ts := newTabs(t)
 	Start(ts, recs)
+	if _, err := os.Stat(stray); !os.IsNotExist(err) {
+		t.Fatalf("log of an unknown tab still there: %v", err)
+	}
 	if len(ts.List()) != 0 {
 		t.Fatalf("listed %v", ids(ts.List()))
 	}
@@ -157,4 +167,119 @@ func TestStartRestoresAfterMacRestart(t *testing.T) {
 	savedSoon(t, "the restored records", func(r []store.TabRecord) bool {
 		return len(r) == 3 && r[1].Kind == "shell" && r[0].Argv[1] == "--resume"
 	})
+}
+
+// fakeHolder listens on tab id's socket and greets every connection with a
+// protocol version no build knows.
+func fakeHolder(t *testing.T, id string) {
+	t.Helper()
+	socket := paths.HolderSocket(id)
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	hello, _ := json.Marshal(holder.HelloInfo{Version: 99, PID: 1})
+	go func() {
+		for {
+			nc, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			holder.WriteFrame(nc, holder.Hello, hello)
+			go func() { time.Sleep(time.Second); nc.Close() }()
+		}
+	}()
+}
+
+func TestUnreachableHolderIsHeldAside(t *testing.T) {
+	dir := setup(t)
+	held := store.TabRecord{ID: "v99", Kind: "claude", ClaudeSession: "sess-9", Cwd: dir, Name: "kept",
+		Argv: []string{"claude", "--session-id", "sess-9"}, Order: 4,
+		Modes: store.Modes{Kitty: []int{1}, Mouse: []int{}}}
+	fakeHolder(t, held.ID)
+	ts := newTabs(t)
+	began := time.Now()
+	Start(ts, []store.TabRecord{held})
+	if took := time.Since(began); took > time.Second {
+		t.Fatalf("Start took %v: it waited for a restore that could only fail", took)
+	}
+	if ts.Get(held.ID) != nil {
+		t.Fatal("a tab it can't speak to is listed")
+	}
+	tab, err := ts.New("command", dir, "", []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tab.Record.Order <= held.Order {
+		t.Fatalf("new tab's Order %d collides with the held-aside one's %d", tab.Record.Order, held.Order)
+	}
+	savedSoon(t, "the held-aside record kept as it was", func(r []store.TabRecord) bool {
+		return len(r) == 2 && reflect.DeepEqual(r[0], held)
+	})
+}
+
+// threeClaudes is three saved Claude tabs, which Start restores 1.5 s apart.
+func threeClaudes(dir string) []store.TabRecord {
+	var recs []store.TabRecord
+	for i, id := range []string{"c1", "c2", "c3"} {
+		recs = append(recs, store.TabRecord{ID: id, Kind: "claude", ClaudeSession: "sess-" + id, Cwd: dir,
+			Argv: []string{"claude", "--session-id", "sess-" + id}, Order: i})
+	}
+	return recs
+}
+
+func savedIDs(r []store.TabRecord) []string {
+	var out []string
+	for _, rec := range r {
+		out = append(out, rec.ID)
+	}
+	return out
+}
+
+func TestSaveDuringStartKeepsEveryRecord(t *testing.T) {
+	dir := setup(t)
+	fakeClaude(t, dir)
+	recs := threeClaudes(dir)
+	ts := newTabs(t)
+	finished := make(chan struct{})
+	go func() { Start(ts, recs); close(finished) }()
+	eventually(t, 5*time.Second, "the first tab", func() bool { return ts.Get("c1") != nil })
+	ts.Rename("c1", "first") // saves while Start waits to start the next Claude tab
+	savedSoon(t, "every record with the rename", func(r []store.TabRecord) bool {
+		return reflect.DeepEqual(savedIDs(r), []string{"c1", "c2", "c3"}) && r[0].Name == "first"
+	})
+	select {
+	case <-finished:
+		t.Fatal("Start had already finished, so this didn't test a save during it")
+	default:
+	}
+	<-finished
+}
+
+func TestDetachAllDuringStartKeepsEveryRecord(t *testing.T) {
+	dir := setup(t)
+	fakeClaude(t, dir)
+	recs := threeClaudes(dir)
+	ts := newTabs(t)
+	finished := make(chan struct{})
+	go func() { Start(ts, recs); close(finished) }()
+	eventually(t, 5*time.Second, "the first tab", func() bool { return ts.Get("c1") != nil })
+	ts.DetachAll()
+	<-finished
+	if got := savedIDs(saved(t)); !reflect.DeepEqual(got, []string{"c1", "c2", "c3"}) {
+		t.Fatalf("saved %v", got)
+	}
+	if ts.Get("c3") != nil {
+		t.Fatal("Start kept adding tabs after DetachAll")
+	}
+	// The next server picks up where this one left off.
+	next := newTabs(t)
+	Start(next, saved(t))
+	if got := ids(next.List()); !reflect.DeepEqual(got, []string{"c1", "c2", "c3"}) {
+		t.Fatalf("next server has %v", got)
+	}
 }
