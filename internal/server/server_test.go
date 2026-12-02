@@ -760,3 +760,38 @@ func TestStuckTabHoldsUpNothingElse(t *testing.T) {
 		t.Fatal("restart stopped the stuck tab's holder")
 	}
 }
+
+// TestRunningFollowsTheForegroundProgram: a shell at its prompt is idle; a
+// program it runs makes the tab running, and the tabs message says so.
+func TestRunningFollowsTheForegroundProgram(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	id := c.newTab("shell")
+	c.show(id, 80, 24, id)
+	running := func(want bool) func(protocol.Message) bool {
+		return func(m protocol.Message) bool {
+			if m.Type != protocol.TypeTabs {
+				return false
+			}
+			for _, tab := range m.Tabs {
+				if tab.ID == id {
+					return tab.Running == want
+				}
+			}
+			return false
+		}
+	}
+	c.mu.Lock()
+	for _, tab := range c.tabs {
+		if tab.ID == id && tab.Running {
+			t.Error("a new shell at its prompt is listed as running")
+		}
+	}
+	c.mu.Unlock()
+	c.typeText(id, "sleep 30\r")
+	c.next("the tab running sleep", running(true))
+	c.typeText(id, "\x03")
+	c.next("idle again after ctrl+c", running(false))
+}

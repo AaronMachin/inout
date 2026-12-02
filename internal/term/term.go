@@ -380,6 +380,15 @@ func (t *Term) Info() (pid int, name, cwd string) {
 	return t.info.PID, t.info.Name, t.info.Cwd
 }
 
+// ProgramPID is the pid of the program the holder started, or 0 when the
+// Term has no holder.
+func (t *Term) ProgramPID() int {
+	if t.conn == nil {
+		return 0
+	}
+	return t.conn.Hello().PID
+}
+
 // Modes returns the modes to save with the tab's record.
 func (t *Term) Modes() store.Modes {
 	t.mu.Lock()

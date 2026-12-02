@@ -44,7 +44,7 @@ const quickExit = 5 * time.Second
 const (
 	EventAdded   = "added"
 	EventRemoved = "removed"
-	EventChanged = "changed" // name, folder, order or program (after a restore)
+	EventChanged = "changed" // name, folder, order, busy or program (after a restore)
 	EventOutput  = "output"  // the screen changed
 )
 
@@ -60,6 +60,9 @@ type Tab struct {
 	Record   store.TabRecord
 	Term     *term.Term
 	LastUser string
+	// Busy is true when the pty's foreground process is not the tab's own
+	// program (a shell running a command). From the periodic info refresh.
+	Busy bool
 }
 
 type entry struct {
@@ -433,9 +436,21 @@ func (ts *Tabs) saveModes(id string, tm *term.Term) {
 	}
 }
 
-// refreshInfo picks up the program's name (unless the tab was renamed) and folder.
+// refreshInfo picks up the program's name (unless the tab was renamed) and
+// folder, and whether something other than the tab's program has the pty.
 func (ts *Tabs) refreshInfo(id string, tm *term.Term) {
-	_, name, cwd := tm.Info()
+	pid, name, cwd := tm.Info()
+	busy := pid != 0 && pid != tm.ProgramPID()
+	ts.mu.Lock()
+	e := ts.tabs[id]
+	busyChanged := e != nil && e.tab.Term == tm && e.tab.Busy != busy
+	if busyChanged {
+		e.tab.Busy = busy
+	}
+	ts.mu.Unlock()
+	if busyChanged {
+		ts.events.push(Event{EventChanged, id})
+	}
 	ts.update(id, func(r *store.TabRecord) bool {
 		changed := false
 		if name != "" && !r.Renamed && r.Name != name {
