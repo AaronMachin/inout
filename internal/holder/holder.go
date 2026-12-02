@@ -44,7 +44,7 @@ type Options struct {
 type holder struct {
 	ptmx  *os.File
 	pid   int
-	hello []byte
+	hello HelloInfo // sent on attach, with Wrapped filled in then
 
 	mu     sync.Mutex
 	ring   *Ring
@@ -118,7 +118,7 @@ func Run(o Options) error {
 	}
 	defer ptmx.Close()
 	h := &holder{ptmx: ptmx, pid: cmd.Process.Pid, ring: NewRing(ringSize)}
-	h.hello, _ = json.Marshal(HelloInfo{Version: WireVersion, PID: h.pid, Started: time.Now().Truncate(time.Second)})
+	h.hello = HelloInfo{Version: WireVersion, PID: h.pid, Started: time.Now().Truncate(time.Second)}
 
 	drained := make(chan struct{})
 	go h.pump(drained)
@@ -216,12 +216,15 @@ func (h *holder) attach(nc net.Conn) {
 	old := h.client
 	h.client = c
 	replay := h.ring.Bytes()
+	hello := h.hello
+	hello.Wrapped = h.ring.Wrapped()
 	c.wmu.Lock()
 	h.mu.Unlock()
 	if old != nil {
 		old.conn.Close()
 	}
-	err := c.write(Hello, h.hello)
+	helloJSON, _ := json.Marshal(hello)
+	err := c.write(Hello, helloJSON)
 	if err == nil {
 		err = c.write(Output, replay)
 	}

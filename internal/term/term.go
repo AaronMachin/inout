@@ -56,10 +56,16 @@ type holderInfo struct {
 }
 
 // Attach builds the tab's terminal from what the holder on c sends: the
-// saved modes m first, then the replay, then live output. Bytes the emulator
-// sends back to the program (key presses, query replies) go to the holder as
-// Input.
+// replay, then live output. When the holder's ring has dropped its oldest
+// output, the saved modes m go in first, since the replay may no longer hold
+// the sequences that set them; otherwise the replay sets them itself and
+// restoring m too would apply them twice (a kitty push would be stacked
+// twice). Bytes the emulator sends back to the program (key presses, query
+// replies) go to the holder as Input.
 func Attach(c *holder.Conn, cols, rows, scrollback int, m store.Modes) *Term {
+	if !c.Hello().Wrapped {
+		m = store.Modes{}
+	}
 	t := newTerm(cols, rows, scrollback, m, func(p []byte) { c.Send(holder.Input, p) })
 	t.conn = c
 	go t.readFrames()
@@ -341,6 +347,14 @@ func (t *Term) Modes() store.Modes {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.modes.snapshot()
+}
+
+// Detach drops the holder connection without hanging up, so the program
+// keeps running and a later Attach can pick it up. Detached is then closed.
+func (t *Term) Detach() {
+	if t.conn != nil {
+		t.conn.Close()
+	}
 }
 
 // Close asks the holder to hang up the program. The Term keeps running

@@ -126,11 +126,23 @@ func TestReplayOnConnect(t *testing.T) {
 	r := start(t, "", "sh", "-c", "echo one; sleep 5")
 	time.Sleep(200 * time.Millisecond)
 	c := dial(t, r.opts.Socket)
-	if c.Hello().Version != WireVersion || c.Hello().PID == 0 {
+	if c.Hello().Version != WireVersion || c.Hello().PID == 0 || c.Hello().Wrapped {
 		t.Fatalf("hello: %+v", c.Hello())
 	}
 	if got := nextOutput(t, c); !strings.Contains(string(got), "one") {
 		t.Fatalf("first output %q has no 'one'", got)
+	}
+}
+
+func TestHelloSaysWhenTheRingHasWrapped(t *testing.T) {
+	dir := shortDir(t)
+	done := filepath.Join(dir, "done")
+	r := start(t, dir, "sh", "-c", "head -c 9437184 /dev/zero; touch done; sleep 30")
+	waitFor(t, func() bool { _, err := os.Stat(done); return err == nil }, "9 MB of output")
+	time.Sleep(200 * time.Millisecond) // let the pump take the last of it
+	c := dial(t, r.opts.Socket)
+	if !c.Hello().Wrapped {
+		t.Fatalf("hello after 9 MB into an 8 MB ring: %+v, want Wrapped", c.Hello())
 	}
 }
 

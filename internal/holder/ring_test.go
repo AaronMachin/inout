@@ -31,3 +31,19 @@ func TestRingPartlyFull(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestRingWrapped(t *testing.T) {
+	r := NewRing(8)
+	r.Write([]byte("abcd"))
+	r.Write([]byte("efgh"))
+	if r.Wrapped() {
+		t.Fatal("Wrapped() with exactly the ring's size written")
+	}
+	r.Write([]byte("i"))
+	if !r.Wrapped() {
+		t.Fatal("Wrapped() = false after a byte was dropped")
+	}
+	if r := NewRing(4); func() bool { r.Write([]byte("abcdef")); return !r.Wrapped() }() {
+		t.Fatal("Wrapped() = false after one write larger than the ring")
+	}
+}

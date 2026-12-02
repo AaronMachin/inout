@@ -141,18 +141,50 @@ func TestModesSurviveReattach(t *testing.T) {
 	// gone from the replay by the time we attach again.
 	script := `printf '\033[>1u'; yes 0123456789012345678901234567890123456789012345678901234567890123456789 | head -c 9437184; echo; echo DO''NE; exec cat -v`
 	sock := startHolder(t, 80, 24, "sh", "-c", script)
-	tm, c := attach(t, sock, 80, 24, store.Modes{})
+	tm, _ := attach(t, sock, 80, 24, store.Modes{})
 	waitFor(t, tm, 60*time.Second, "the end of the output", screenHas(tm, "DONE"))
 	saved := tm.Modes()
 	if len(saved.Kitty) != 1 || saved.Kitty[0] != 1 {
 		t.Fatalf("saved kitty stack = %v, want [1]", saved.Kitty)
 	}
-	c.Close()
+	tm.Detach()
+	select {
+	case <-tm.Detached():
+	case <-time.After(2 * time.Second):
+		t.Fatal("Detached not closed after Detach")
+	}
 
-	tm2, _ := attach(t, sock, 80, 24, saved)
+	tm2, c2 := attach(t, sock, 80, 24, saved)
+	if !c2.Hello().Wrapped {
+		t.Fatal("the holder says its ring has not wrapped after 9 MB")
+	}
 	waitFor(t, tm2, 60*time.Second, "the replay", screenHas(tm2, "DONE"))
 	tm2.SendKey(uv.Key{Code: uv.KeyEnter, Mod: uv.ModShift})
 	waitFor(t, tm2, 2*time.Second, "Shift+Enter as CSI u after reattaching", screenHas(tm2, "^[[13;2u"))
+}
+
+// With the whole output still in the ring, the replay sets the kitty flags
+// itself, so the saved ones must not be pushed again on top.
+func TestModesNotDoubledWhenRingHasNotWrapped(t *testing.T) {
+	sock := startHolder(t, 80, 24, "sh", "-c", `printf '\033[>1u'; read x; printf '\033[<u'; exec cat -v`)
+	tm, _ := attach(t, sock, 80, 24, store.Modes{})
+	waitFor(t, tm, 2*time.Second, "the pushed flags", func() bool { return len(tm.Modes().Kitty) == 1 })
+	saved := tm.Modes()
+	tm.Detach()
+
+	tm2, c2 := attach(t, sock, 80, 24, saved)
+	if c2.Hello().Wrapped {
+		t.Fatal("the holder says its ring has wrapped after a few bytes")
+	}
+	waitFor(t, tm2, 2*time.Second, "the replayed push", func() bool { return len(tm2.Modes().Kitty) > 0 })
+	if k := tm2.Modes().Kitty; len(k) != 1 {
+		t.Fatalf("kitty stack after reattaching = %v, want one entry", k)
+	}
+	typeText(tm2, "go")
+	tm2.SendKey(uv.Key{Code: uv.KeyEnter})
+	waitFor(t, tm2, 2*time.Second, "the program's single pop to turn the flags off", func() bool {
+		return len(tm2.Modes().Kitty) == 0
+	})
 }
 
 func TestHistoryFillsOnScroll(t *testing.T) {
@@ -187,7 +219,6 @@ func TestPlainLinesWrapped(t *testing.T) {
 }
 
 func TestWideCharacterWrapsWhole(t *testing.T) {
-	t.Skip("x/vt at the pinned version drops a wide character that lands in the last column instead of wrapping it; see task 4 report")
 	sock := startHolder(t, 40, 10, "sh", "-c", `printf '%039d\360\237\230\200z\n' 0; exec cat`)
 	tm, _ := attach(t, sock, 40, 10, store.Modes{})
 	waitFor(t, tm, 2*time.Second, "the emoji", screenHas(tm, "z"))

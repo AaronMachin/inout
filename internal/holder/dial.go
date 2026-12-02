@@ -13,6 +13,9 @@ type HelloInfo struct {
 	Version int       `json:"version"`
 	PID     int       `json:"pid"`
 	Started time.Time `json:"started"`
+	// Wrapped is true when the replay that follows is not the program's whole
+	// output: the ring has dropped its oldest bytes.
+	Wrapped bool `json:"wrapped"`
 }
 
 // Frame is one message from the holder.
