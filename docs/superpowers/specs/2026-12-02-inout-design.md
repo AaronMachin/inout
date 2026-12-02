@@ -50,6 +50,8 @@ These were decided by A on 2 December 2026.
 | UI additions (3 December) | Everything on the UI ideas page (https://claude.ai/artifact/ASRuixBpRhsEcvaWFGCbzo) is in, placed by stage in `docs/roadmap.md`. The key popup sits in a corner, not the middle. Popups that need an answer dim the screen behind them; the key popup and toasts don't. |
 | Vim mode, built in | InOut has to be easy for vim and non-vim users alike. Every list and mode moves through one shared set of keys: arrows, Enter and Esc always work, and vim mode adds `hjkl`, `gg`/`G`, `Ctrl+u`/`Ctrl+d`, `/`, `n`/`N` and `:` for the palette as a command line. My calls: vim mode is a setting, on by default, and keys typed into a tab always go to its program, so vim mode never takes a key from Claude or nvim. |
 | A floating terminal per tab | A asked (3 December) for a key, `Ctrl+\`, that opens a floating terminal over the current tab for quick commands. Each tab has its own, started in that tab's folder the first time it's opened and kept until the tab closes. The floating terminal has its own row of tabs, one per tab that has one, so you can switch between them inside it, and when you change tab underneath, it switches to that tab's own. My calls: `Ctrl+\` again hides it (its shell keeps running); it covers about 80% of the tab area, centred, with nothing dimmed behind it because you often want to read the tab while typing; a program that needs a real `Ctrl+\` (nvim's terminal mode) gets it with the prefix then `Ctrl+\`. Each floating terminal is an ordinary holder-backed tab that the tab bar doesn't list, so it survives restarts like any other. |
+| Relative line numbers and vim selection | A asked (3 December) to keep the floatterm's relative line numbers and to select and copy with vim keys. In copy mode, and while scrolled back, a gutter of relative line numbers shows down the left of the tab, so `5k` or `12j` goes where you can see. A setting shows the gutter all the time. Copy mode takes the usual vim moves and selections with counts: `v`, `V`, `Ctrl+v` (a block), `o` to swap ends, `y`, `yy`, `y$`, `yiw`, `yip`, `w`/`b`/`e`, `f`/`t`, `{`/`}`, `H`/`M`/`L`. Without vim mode the same things work with Shift+arrows and the mouse. |
+| Vim editing in InOut's own inputs | Every text box InOut draws (the palette, renaming, later Asks and notes) can be edited with vim keys when vim mode is on: it opens in insert mode, `Esc` goes to normal mode, with the usual moves, `x`, `dw`, `ciw`, `u`, and so on. What happens in Claude's own prompt box is A's call (see Open Questions). |
 | Command palette in stage 1 | A asked for a command palette. My call: stage 1 gets the palette over open tabs and every action (with each action's key beside it), so anything in the key popup can also be found by name. Closed sessions, transcript search and decisions join it in stage 3 as planned. |
 | nvim-to-Claude links dropped | Sending a selection, the quickfix list or a test run from nvim to Claude, Claude seeing nvim's open file, its edits opening as diffs in nvim, and `<leader>ar`. Can come back later if missed. |
 
@@ -176,7 +178,6 @@ Each stage ends with something A can use. The parity list (below) says which sta
 These exist because the floatterm sits inside nvim, and A decided there's no flipping between nvim and InOut. My call on the exact list:
 
 - Docking to an edge, the 20% strip, the floating box on a 3×3 grid, the split beside the code, and `Ctrl+\` to show or hide the floatterm itself. (InOut's own floating terminal reuses `Ctrl+\`; see Decided.)
-- Relative line numbers in tabs.
 - Adding a selection from a code window to notes with its `path:12-30`. (Adding from a selection in a tab stays.)
 - The one-line "Ctrl+x then `<leader>o`" hint around the float.
 - The tab bar along the top (the bar is down the left only), and the bookmark in the top-right corner (`<leader>ab`).
@@ -196,4 +197,4 @@ These exist because the floatterm sits inside nvim, and A decided there's no fli
 
 - The look, worked out with mockups at the start of stage 1.
 - Where the context window figure for live Claude rows comes from (stage 2).
-- Which tabs Claude may read with `read_tab` and type into with `send_to_tab`.
+- Vim editing in Claude's prompt box: use Claude Code's own vim mode, or have InOut draw its own editor over it.
