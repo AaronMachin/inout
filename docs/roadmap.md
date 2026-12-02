@@ -18,6 +18,7 @@ Plan: `docs/superpowers/plans/2026-12-02-stage-1-terminal.md`.
 - *(new)* Vim mode, on by default. Every list and mode (tab bar, palette, copy mode, popups) moves the same way: arrows, Enter and Esc always work, and with vim mode on `hjkl`, `gg`/`G`, `Ctrl+u`/`Ctrl+d`, `/` and `n`/`N` work too, with `:` opening the palette as a command line. Keys typed into a tab always go to its program, so vim mode never takes a key from Claude or nvim.
 - *(new)* A command palette over open tabs and every action, with each action's key shown beside it. Closed sessions, transcript search and decisions join it in stage 3.
 - *(new)* A colour per project. Tabs in the same git root share a colour, kept once picked, shown on the tab's edge in the bar and on the terminal's border.
+- *(new)* A floating terminal per tab on `Ctrl+\` for quick commands. It opens in the tab's folder, has its own row of tabs to switch between the other tabs' floating terminals, and follows you when you change tab.
 - *(new)* Rail mode (the tab bar shrinks to a column of state symbols) and zoom (only the terminal shows).
 - Settings file. The real look, from the canvas.
 
