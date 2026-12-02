@@ -13,6 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/AaronMachin/inout/internal/app"
 	"github.com/AaronMachin/inout/internal/client"
 	"github.com/AaronMachin/inout/internal/holder"
 	"github.com/AaronMachin/inout/internal/paths"
@@ -29,7 +32,7 @@ func main() {
 	var err error
 	switch cmd {
 	case "":
-		err = errors.New("the app isn't built yet")
+		err = runApp()
 	case "keys":
 		err = errors.New("keys isn't built yet")
 	case "version":
@@ -47,6 +50,44 @@ func main() {
 		fmt.Fprintln(os.Stderr, "inout:", err)
 		os.Exit(1)
 	}
+}
+
+// runApp runs the app window. Its log goes to a file: the window owns the terminal.
+func runApp() error {
+	if err := os.MkdirAll(paths.StateDir(), 0o700); err != nil {
+		return err
+	}
+	logFile, err := os.OpenFile(paths.AppLog(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	log.SetOutput(logFile)
+
+	s, err := settings.Load(paths.Settings())
+	notice := ""
+	if err != nil {
+		log.Printf("app: %v; using the default settings", err)
+		notice = "The settings file couldn't be read, so the defaults are in use. See " + paths.AppLog() + "."
+	}
+	connect := func(ctx context.Context) (app.Server, error) {
+		c, err := client.Connect(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return c, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	conn, err := connect(ctx)
+	cancel()
+	if err != nil {
+		log.Printf("app: connecting: %v", err)
+		return fmt.Errorf("couldn't reach the InOut server: %w", err)
+	}
+	home, _ := os.UserHomeDir()
+	m := app.New(conn, app.Options{Settings: s, Connect: connect, Home: home, Notice: notice})
+	_, err = tea.NewProgram(m).Run()
+	return err
 }
 
 // restart asks a running server to restart, so it is replaced by the build

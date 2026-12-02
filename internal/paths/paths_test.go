@@ -15,6 +15,7 @@ func TestPathsHonourEnv(t *testing.T) {
 		Settings():         "/tmp/c/settings.json",
 		Tabs():             "/tmp/s/tabs.json",
 		ServerLog():        "/tmp/s/server.log",
+		AppLog():           "/tmp/s/app.log",
 		HolderSocket("ab"): filepath.Join("/tmp/s/holders", "ab.sock"),
 		HolderExit("ab"):   filepath.Join("/tmp/s/holders", "ab.exit"),
 		HolderLog("ab"):    filepath.Join("/tmp/s/holders", "ab.log"),
