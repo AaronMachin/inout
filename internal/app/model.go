@@ -102,9 +102,12 @@ type Model struct {
 	pendingCopy *copyJob // a copy waiting for history rows
 	find        *findJob // a search waiting for history rows
 
-	palette      *palette          // the command palette, while it's open
-	projects     map[string]string // each tab cwd's project, once looked up
-	projectAsked map[string]bool   // the cwds whose lookup has been started
+	palette *palette // the command palette, while it's open
+
+	railChosen bool // the user chose the rail (for this window's life)
+	zoomed     bool // only the tab and the strip show
+	sentCols   int  // the size the last show gave the tab, so a resize is only sent when it changes
+	sentRows   int
 }
 
 type confirmation struct {
@@ -134,7 +137,6 @@ func New(srv Server, o Options) *Model {
 		srv: srv, connect: o.Connect, reconnectFor: reconnectFor,
 		set: o.Settings, keymap: keys.Resolve(o.Settings), nav: keys.NewNav(o.Settings.Vim),
 		theme: theme.Default(), home: o.Home, notice: o.Notice,
-		projects: map[string]string{}, projectAsked: map[string]bool{},
 		screens: map[string]*screen{}, scroll: newScrollback(""), clipboard: clipboard,
 	}
 }
@@ -170,7 +172,6 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		case m.mode == modePalette:
 			m.palette.input.Insert(msg.Content)
 			m.palette.sel = m.paletteBest(m.paletteResults())
-			return m.resolveProjects()
 		case m.mode == modeCopy:
 			if m.copy.search != nil {
 				m.copy.search.Insert(msg.Content)
@@ -210,8 +211,6 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case reconnectFailedMsg:
 		log.Printf("app: couldn't reach the server: %v", msg.err)
 		m.link = linkUnreachable
-	case projectMsg:
-		m.projects[msg.cwd] = msg.name
 	case popupMsg:
 		if m.mode == modePrefix && msg.seq == m.prefixSeq {
 			m.popupShown = true
@@ -231,12 +230,28 @@ func (m *Model) send(msg protocol.Message) {
 }
 
 // tabArea is the focused tab's size in the window.
-func (m *Model) tabArea() (w, h int) { return layout.TabArea(m.w, m.h) }
+func (m *Model) tabArea() (w, h int) { return layout.TabAreaFor(m.w, m.h, m.barWidth()) }
 
-// barWidth is the tab bar's width with its border, or 0 when there's no room for it.
-func (m *Model) barWidth() int {
-	w, _ := m.tabArea()
-	return max(m.w-w, 0)
+// barWidth is the tab bar's width with its border: a rail when the user chose
+// one or the window is narrow, nothing when zoomed or when there's no room.
+func (m *Model) barWidth() int { return layout.BarCols(m.w, m.railChosen, m.zoomed) }
+
+// railShown reports whether the bar is a rail.
+func (m *Model) railShown() bool { return m.barWidth() == layout.RailCols }
+
+// resizeTab sends the tab its new size after rail or zoom changed the tab
+// area, when the size is not the one it already has.
+func (m *Model) resizeTab() {
+	if m.w == 0 || m.h == 0 {
+		return
+	}
+	w, h := m.tabArea()
+	if w-m.shrink() == m.sentCols && h == m.sentRows {
+		return
+	}
+	// The program redraws at the new size, so a frozen or scrolled view is out of date.
+	m.leaveCopy()
+	m.sendShow()
 }
 
 // sendShow tells the server what the window shows: the focused tab at the
@@ -247,9 +262,11 @@ func (m *Model) sendShow() {
 	}
 	show := protocol.Message{Type: protocol.TypeShow, Focused: m.focused}
 	m.sentShrink = m.shrink()
+	m.sentCols, m.sentRows = 0, 0
 	if m.focused != "" {
 		w, h := m.tabArea()
-		show.Shown = []protocol.ShownTab{{Tab: m.focused, Cols: w - m.sentShrink, Rows: h}}
+		m.sentCols, m.sentRows = w-m.sentShrink, h
+		show.Shown = []protocol.ShownTab{{Tab: m.focused, Cols: m.sentCols, Rows: m.sentRows}}
 	}
 	m.send(show)
 }

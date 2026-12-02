@@ -146,6 +146,10 @@ func (m *Model) do(a keys.Action) tea.Cmd {
 	case keys.RenameTab:
 		m.renameTab(at, modeTab)
 	case keys.TabBar:
+		if m.zoomed {
+			m.zoomed = false // there's no bar to move through while zoomed
+			m.resizeTab()
+		}
 		m.mode, m.barSel = modeTabBar, max(at, 0)
 		m.nav.Reset()
 	case keys.Detach:
@@ -159,8 +163,12 @@ func (m *Model) do(a keys.Action) tea.Cmd {
 		m.startCopy()
 	case keys.Palette:
 		return m.openPalette(false)
-	case keys.Rail, keys.Zoom:
-		// Built by later tasks.
+	case keys.Rail:
+		m.railChosen = !m.railChosen
+		m.resizeTab()
+	case keys.Zoom:
+		m.zoomed = !m.zoomed
+		m.resizeTab()
 	}
 	return nil
 }

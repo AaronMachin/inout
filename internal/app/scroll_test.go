@@ -375,7 +375,7 @@ func TestGutterNeverBesideTheBarOrStrip(t *testing.T) {
 	h := start(t, withLineNumbers(t, "always"), 120, 10, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	rows := strings.Split(h.plain(), "\n")
-	if !strings.Contains(rows[1], "│ 1  zsh") {
+	if !strings.Contains(rows[1], "│   1  zsh") { // the border, the two-column edge, then the tab
 		t.Fatalf("the bar moved: %q", rows[1])
 	}
 	if strip := ansi.Strip(rows[len(rows)-1]); strings.HasPrefix(strings.TrimSpace(strip), "1") {

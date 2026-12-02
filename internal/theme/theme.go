@@ -32,3 +32,10 @@ func Default() Theme {
 		Edge:     lipgloss.RoundedBorder(),
 	}
 }
+
+// ProjectColours are the colours a project can take, in the order they are
+// handed out. None is close to a colour a tab's state will use.
+var ProjectColours = []string{
+	"#7dcfff", "#e0af68", "#9ece6a", "#f7768e",
+	"#bb9af7", "#ff9e64", "#73daca", "#c0caf5",
+}

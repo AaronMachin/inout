@@ -4,7 +4,6 @@ package app
 // line, the open tabs, then every action, fuzzy matched on the query.
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -60,9 +59,6 @@ type palItem struct {
 	score   int
 }
 
-// projectMsg is a tab's project, worked out off the UI thread.
-type projectMsg struct{ cwd, name string }
-
 // takesArgument is the actions that use the text after their name.
 var takesArgument = map[keys.Action]bool{keys.RenameTab: true}
 
@@ -73,7 +69,7 @@ func (m *Model) openPalette(viaColon bool) tea.Cmd {
 		insertNav: keys.NewNav(false), normalNav: keys.NewNav(true),
 	}
 	m.palette.sel = m.paletteBest(m.paletteResults())
-	return m.resolveProjects()
+	return nil
 }
 
 func (m *Model) closePalette() {
@@ -108,7 +104,7 @@ func (m *Model) paletteResults() []palItem {
 	for i, t := range m.tabs {
 		if s := fuzzy(q, t.Name); s >= 0 {
 			tabs = append(tabs, palItem{section: sectionTabs, tab: i, label: strconv.Itoa(i+1) + "  " + t.Name,
-				right: m.projectOf(t.Cwd), score: s})
+				right: projectName(t), score: s})
 		}
 	}
 	for _, a := range keys.All() {
@@ -211,7 +207,7 @@ func (m *Model) paletteKey(msg tea.KeyPressMsg) tea.Cmd {
 	if p.input.Value() != before {
 		p.sel = m.paletteBest(m.paletteResults())
 	}
-	return m.resolveProjects()
+	return nil
 }
 
 // paletteNav turns k into a move of the results. handled is true when k was
@@ -305,46 +301,13 @@ func (m *Model) paletteAccept(res []palItem) tea.Cmd {
 	return nil
 }
 
-// projectOf is the project shown for a tab in cwd: the git root's folder name
-// once it has been looked up, until then the cwd's own folder name.
-func (m *Model) projectOf(cwd string) string {
-	if cwd == "" {
+// projectName is the project shown for a tab: the base name of the root the
+// server worked out, or nothing before it has.
+func projectName(t protocol.TabInfo) string {
+	if t.Project == "" {
 		return ""
 	}
-	if name, ok := m.projects[cwd]; ok {
-		return name
-	}
-	return filepath.Base(cwd)
-}
-
-// resolveProjects looks up the project of every tab cwd not asked about yet,
-// off the UI thread.
-func (m *Model) resolveProjects() tea.Cmd {
-	var cmds []tea.Cmd
-	for _, t := range m.tabs {
-		if t.Cwd == "" || m.projectAsked[t.Cwd] {
-			continue
-		}
-		m.projectAsked[t.Cwd] = true
-		cwd := t.Cwd
-		cmds = append(cmds, func() tea.Msg { return projectMsg{cwd, gitRootName(cwd)} })
-	}
-	return tea.Batch(cmds...)
-}
-
-// gitRootName is the name of the folder holding the .git above cwd (a folder
-// for a clone, a file for a worktree), or cwd's own folder name.
-func gitRootName(cwd string) string {
-	for dir := cwd; ; {
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			return filepath.Base(dir)
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return filepath.Base(cwd)
-		}
-		dir = parent
-	}
+	return filepath.Base(t.Project)
 }
 
 // ---- drawing ----

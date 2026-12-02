@@ -1,8 +1,6 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -443,63 +441,19 @@ func TestPaletteKeysNeverReachTheTab(t *testing.T) {
 	}
 }
 
-func TestPaletteProjectIsTheGitRoot(t *testing.T) {
-	root := t.TempDir()
-	repo := filepath.Join(root, "my-repo")
-	deep := filepath.Join(repo, "pkg", "deep")
-	plain := filepath.Join(root, "plain-dir")
-	tree := filepath.Join(root, "a-worktree")
-	if err := os.MkdirAll(filepath.Join(tree, "sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// A worktree's .git is a file.
-	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := gitRootName(filepath.Join(tree, "sub")); got != "a-worktree" {
-		t.Fatalf("worktree: %q", got)
-	}
-	for _, d := range []string{filepath.Join(repo, ".git"), deep, plain} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+func TestPaletteProjectComesFromTheServer(t *testing.T) {
 	tabs := []protocol.TabInfo{
-		{ID: "a", Name: "one", Kind: "shell", Cwd: deep, Order: 0},
-		{ID: "b", Name: "two", Kind: "shell", Cwd: plain, Order: 1},
+		{ID: "a", Name: "one", Kind: "shell", Cwd: "/work/my-repo/pkg/deep", Project: "/work/my-repo", Order: 0},
+		{ID: "b", Name: "two", Kind: "shell", Cwd: "/work/plain-dir", Order: 1},
 	}
 	h := start(t, testSettings(t), 120, 40, tabs)
-	cmd := h.press("ctrl+alt+p")
-	if got := h.m.projectOf(deep); got != "deep" {
-		t.Fatalf("before the lookup lands it shows the folder: %q", got)
+	h.press("ctrl+alt+p")
+	rows := rowsOf(h)
+	if one := rows[indexOfRow(rows, "one")]; !strings.Contains(one, "my-repo") || strings.Contains(one, "deep") {
+		t.Errorf("a tab shows the base name of its project's root: %q", one)
 	}
-	// The lookup runs off the UI: run the commands it returns and feed the results back.
-	drain(h, cmd)
-	if got := h.m.projectOf(deep); got != "my-repo" {
-		t.Fatalf("git root name: %q", got)
-	}
-	if got := h.m.projectOf(plain); got != "plain-dir" {
-		t.Fatalf("no git root: %q", got)
-	}
-	if !strings.Contains(h.plain(), "my-repo") {
-		t.Fatalf("shown:\n%s", h.plain())
-	}
-}
-
-// drain runs the commands a key returned and feeds what they say back in.
-func drain(h *harness, cmd tea.Cmd) {
-	h.t.Helper()
-	if cmd == nil {
-		return
-	}
-	switch msg := cmd().(type) {
-	case nil:
-	case tea.BatchMsg:
-		for _, c := range msg {
-			drain(h, c)
-		}
-	case projectMsg:
-		h.update(msg)
+	if two := rows[indexOfRow(rows, "two")]; strings.Contains(two, "plain-dir") {
+		t.Errorf("no project yet means nothing on the right, not a guess from the folder: %q", two)
 	}
 }
 

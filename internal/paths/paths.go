@@ -32,6 +32,7 @@ func StateDir() string {
 
 func Socket() string    { return filepath.Join(ConfigDir(), "inout.sock") }
 func Settings() string  { return filepath.Join(ConfigDir(), "settings.json") }
+func Projects() string  { return filepath.Join(StateDir(), "projects.json") }
 func Tabs() string      { return filepath.Join(StateDir(), "tabs.json") }
 func ServerLog() string { return filepath.Join(StateDir(), "server.log") }
 func AppLog() string    { return filepath.Join(StateDir(), "app.log") }

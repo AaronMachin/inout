@@ -140,6 +140,10 @@ type TabInfo struct {
 	Cwd     string `json:"cwd"`
 	Running bool   `json:"running"`
 	Order   int    `json:"order"`
+	// Project is the git root of Cwd (or Cwd outside git) and Colour its
+	// colour as "#rrggbb"; both are empty until the server has worked them out.
+	Project string `json:"project"`
+	Colour  string `json:"colour"`
 }
 
 // Cursor is the cursor position in a screen message.

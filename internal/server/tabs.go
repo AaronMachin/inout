@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/AaronMachin/inout/internal/paths"
+	"github.com/AaronMachin/inout/internal/projects"
 	"github.com/AaronMachin/inout/internal/settings"
 	"github.com/AaronMachin/inout/internal/store"
 	"github.com/AaronMachin/inout/internal/term"
@@ -63,14 +64,17 @@ type Tab struct {
 	// Busy is true when the pty's foreground process is not the tab's own
 	// program (a shell running a command). From the periodic info refresh.
 	Busy bool
+	// Colour is the project's colour, "#rrggbb", once the project is known.
+	Colour string
 }
 
 type entry struct {
-	tab       Tab
-	resumedAt time.Time     // when a restored Claude tab was started with --resume
-	hungUp    bool          // the server asked its program to stop
-	stop      chan struct{} // closed to stop watch
-	done      chan struct{} // closed when watch returns
+	tab        Tab
+	resumedAt  time.Time     // when a restored Claude tab was started with --resume
+	hungUp     bool          // the server asked its program to stop
+	projectCwd string        // the folder Record.Project and the colour were worked out for
+	stop       chan struct{} // closed to stop watch
+	done       chan struct{} // closed when watch returns
 }
 
 // Tabs is every tab the server has.
@@ -91,6 +95,14 @@ type Tabs struct {
 
 	events *eventQueue
 
+	// rootOf finds a folder's project root; projects.Root, which runs git,
+	// unless a test says otherwise. Its answers are kept per folder.
+	rootOf      func(dir string) string
+	projMu      sync.Mutex
+	roots       map[string]string
+	coloursOnce sync.Once
+	colours     *projects.Colours
+
 	claudeMu   sync.Mutex
 	lastClaude time.Time
 }
@@ -103,6 +115,8 @@ func NewTabs(s settings.Settings) *Tabs {
 		pending:   map[string]store.TabRecord{},
 		heldAside: map[string]store.TabRecord{},
 		events:    newEventQueue(),
+		rootOf:    projects.Root,
+		roots:     map[string]string{},
 	}
 }
 
@@ -396,6 +410,7 @@ func (ts *Tabs) update(id string, change func(*store.TabRecord) bool) {
 func (ts *Tabs) watch(e *entry) {
 	defer close(e.done)
 	id, tm := e.tab.Record.ID, e.tab.Term
+	ts.refreshProject(id)
 	tick := time.NewTicker(infoEvery)
 	defer tick.Stop()
 	for {
@@ -461,6 +476,53 @@ func (ts *Tabs) refreshInfo(id string, tm *term.Term) {
 		}
 		return changed
 	})
+	ts.refreshProject(id)
+}
+
+// refreshProject works out the tab's project and its colour when the tab's
+// folder isn't the one they were last worked out for. Running git is slow,
+// so this belongs here, off the event path, and the answer is kept per folder.
+func (ts *Tabs) refreshProject(id string) {
+	ts.mu.Lock()
+	e := ts.tabs[id]
+	if e == nil || e.tab.Record.Cwd == "" || e.projectCwd == e.tab.Record.Cwd && e.tab.Colour != "" {
+		ts.mu.Unlock()
+		return
+	}
+	cwd := e.tab.Record.Cwd
+	ts.mu.Unlock()
+
+	root := ts.projectRoot(cwd)
+	ts.coloursOnce.Do(func() { ts.colours = projects.Load(paths.Projects()) })
+	colour := ts.colours.For(root)
+
+	ts.mu.Lock()
+	e = ts.tabs[id]
+	changed := false
+	if e != nil {
+		changed = e.tab.Record.Project != root || e.tab.Colour != colour
+		e.tab.Record.Project, e.tab.Colour, e.projectCwd = root, colour, cwd
+	}
+	ts.mu.Unlock()
+	if changed {
+		ts.events.push(Event{EventChanged, id})
+		ts.markDirty()
+	}
+}
+
+// projectRoot is the project root of dir, looked up the first time only.
+func (ts *Tabs) projectRoot(dir string) string {
+	ts.projMu.Lock()
+	root, ok := ts.roots[dir]
+	ts.projMu.Unlock()
+	if ok {
+		return root
+	}
+	root = ts.rootOf(dir)
+	ts.projMu.Lock()
+	ts.roots[dir] = root
+	ts.projMu.Unlock()
+	return root
 }
 
 // exited drops a tab whose program has exited, with its exit file and log.

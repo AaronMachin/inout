@@ -13,11 +13,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/AaronMachin/inout/internal/paths"
+	"github.com/AaronMachin/inout/internal/projects"
 	"github.com/AaronMachin/inout/internal/settings"
 	"github.com/AaronMachin/inout/internal/store"
 )
@@ -406,4 +408,107 @@ func TestFailedRestoreKeepsItsLog(t *testing.T) {
 		t.Fatalf("exit file still there: %v", err)
 	}
 	savedSoon(t, "the tab dropped", func(r []store.TabRecord) bool { return len(r) == 0 })
+}
+
+// repoIn makes an empty git repository under dir and returns its path.
+func repoIn(t *testing.T, name string) string {
+	t.Helper()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo = filepath.Join(repo, name)
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	return repo
+}
+
+func TestTabsGetProjectAndColour(t *testing.T) {
+	setup(t)
+	ts := newTabs(t)
+	one, two := repoIn(t, "one"), repoIn(t, "two")
+	a, err := ts.New("shell", filepath.Join(one), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ts.New("shell", two, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 5*time.Second, "both tabs to get a project and a colour", func() bool {
+		ta, tb := ts.Get(a.Record.ID), ts.Get(b.Record.ID)
+		return ta.Colour != "" && tb.Colour != ""
+	})
+	ta, tb := ts.Get(a.Record.ID), ts.Get(b.Record.ID)
+	if ta.Record.Project != one || tb.Record.Project != two {
+		t.Errorf("projects %q and %q, want %q and %q", ta.Record.Project, tb.Record.Project, one, two)
+	}
+	if ta.Colour == tb.Colour {
+		t.Errorf("both projects are %s", ta.Colour)
+	}
+	msg := tabsMessage(ts.List())
+	for _, info := range msg.Tabs {
+		tab := ts.Get(info.ID)
+		if info.Project != tab.Record.Project || info.Colour != tab.Colour {
+			t.Errorf("tabs message has %q %q for %s, want %q %q", info.Project, info.Colour, info.ID, tab.Record.Project, tab.Colour)
+		}
+	}
+	savedSoon(t, "the project in tabs.json", func(recs []store.TabRecord) bool {
+		got := map[string]string{}
+		for _, r := range recs {
+			got[r.ID] = r.Project
+		}
+		return got[a.Record.ID] == one && got[b.Record.ID] == two
+	})
+	cols := projects.Load(paths.Projects())
+	if cols.For(one) != ta.Colour || cols.For(two) != tb.Colour {
+		t.Errorf("projects.json doesn't hold the colours the tabs have")
+	}
+}
+
+func TestTabsProjectFollowsFolderAndColourStays(t *testing.T) {
+	setup(t)
+	ts := newTabs(t)
+	one, two := repoIn(t, "one"), repoIn(t, "two")
+	tab, err := ts.New("shell", one, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tab.Record.ID
+	eventually(t, 5*time.Second, "a colour", func() bool { return ts.Get(id).Colour != "" })
+	first := ts.Get(id).Colour
+	ts.update(id, func(r *store.TabRecord) bool { r.Cwd = two; return true })
+	ts.refreshProject(id)
+	got := ts.Get(id)
+	if got.Record.Project != two || got.Colour == first {
+		t.Errorf("after cd: project %q colour %q (was %q), want project %q and a new colour", got.Record.Project, got.Colour, first, two)
+	}
+	ts.update(id, func(r *store.TabRecord) bool { r.Cwd = one; return true })
+	ts.refreshProject(id)
+	if got := ts.Get(id); got.Colour != first {
+		t.Errorf("back in the first project its colour is %q, want %q again", got.Colour, first)
+	}
+}
+
+func TestTabsProjectLookupRunsOncePerFolder(t *testing.T) {
+	setup(t)
+	ts := newTabs(t)
+	var runs atomic.Int64
+	ts.rootOf = func(dir string) string { runs.Add(1); return dir }
+	tab, err := ts.New("shell", t.TempDir(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tab.Record.ID
+	eventually(t, 5*time.Second, "a project", func() bool { return ts.Get(id).Colour != "" })
+	for range 5 {
+		ts.refreshProject(id)
+	}
+	if n := runs.Load(); n != 1 {
+		t.Errorf("looked up the project %d times for one folder, want 1", n)
+	}
 }

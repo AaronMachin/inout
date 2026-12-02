@@ -1,18 +1,28 @@
 package app
 
 import (
+	"image/color"
 	"strconv"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/AaronMachin/inout/internal/protocol"
 )
 
-// tabBar draws the tab bar, barW columns by tabH rows, border included. Each
-// tab is two rows: its number and name, then its folder and, for a shell,
-// whether something is running.
+// edgeCols is the width of the coloured edge down the left of each tab in the full bar.
+const edgeCols = 2
+
+// tabBar draws the tab bar, barW columns by tabH rows, border included: the
+// full bar, or a rail when barW is that narrow. The border takes the focused
+// tab's project colour, as the edge beside the terminal.
 func (m *Model) tabBar(barW, tabH int) string {
+	if m.railShown() {
+		return m.rail(tabH)
+	}
 	inner := barW - 2
+	textW := inner - edgeCols
 	rows := m.barRows(tabH)
 	t := m.theme
 	var out []string
@@ -29,14 +39,14 @@ func (m *Model) tabBar(barW, tabH int) string {
 				status = "running"
 			}
 		}
-		room := inner - len(indent) - 1
+		room := textW - len(indent) - 1
 		if status != "" {
 			room -= len(status) + 1
 		}
 		dir := folder(tab.Cwd, m.home, max(room, 1))
 		second := indent + dir
 		if status != "" {
-			second += strings.Repeat(" ", max(inner-1-ansi.StringWidth(second)-len(status), 1)) + status
+			second += strings.Repeat(" ", max(textW-1-ansi.StringWidth(second)-len(status), 1)) + status
 		}
 		name := lipgloss.NewStyle().Foreground(t.Text)
 		if tab.ID == m.focused {
@@ -46,12 +56,36 @@ func (m *Model) tabBar(barW, tabH int) string {
 		if i == sel {
 			name, detail = name.Background(t.Selected), detail.Background(t.Selected)
 		}
-		out = append(out, name.Render(fit(first, inner)), detail.Render(fit(second, inner)))
+		edge := lipgloss.NewStyle().Background(m.projectColour(tab)).Render(strings.Repeat(" ", edgeCols))
+		out = append(out, edge+name.Render(fit(first, textW)), edge+detail.Render(fit(second, textW)))
 	}
 	for len(out) < rows {
 		out = append(out, strings.Repeat(" ", max(inner, 0)))
 	}
-	return lipgloss.NewStyle().Border(t.Edge).BorderForeground(t.Border).Render(strings.Join(out, "\n"))
+	return m.barFrame(out)
+}
+
+// barFrame puts the bar's border round rows.
+func (m *Model) barFrame(rows []string) string {
+	return lipgloss.NewStyle().Border(m.theme.Edge).BorderForeground(m.focusedColour()).Render(strings.Join(rows, "\n"))
+}
+
+// projectColour is a tab's project colour, or the muted colour before the
+// server has sent one.
+func (m *Model) projectColour(tab protocol.TabInfo) color.Color {
+	if tab.Colour == "" {
+		return m.theme.Muted
+	}
+	return lipgloss.Color(tab.Colour)
+}
+
+// focusedColour is the focused tab's project colour, or the border colour
+// when no tab has one.
+func (m *Model) focusedColour() color.Color {
+	if i := m.focusedIndex(); i >= 0 && m.tabs[i].Colour != "" {
+		return m.projectColour(m.tabs[i])
+	}
+	return m.theme.Border
 }
 
 // barRows is how many rows inside the bar's border there are for tabs.
@@ -69,6 +103,10 @@ func (m *Model) barSelection() int {
 // scrollBar moves the bar's first visible tab so the selection is in view.
 func (m *Model) scrollBar() {
 	_, tabH := m.tabArea()
+	if m.railShown() {
+		m.scrollRail(m.barRows(tabH))
+		return
+	}
 	fits := max(m.barRows(tabH)/2, 1)
 	sel := m.barSelection()
 	if sel < 0 {
