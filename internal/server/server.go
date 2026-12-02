@@ -47,6 +47,7 @@ func Run(ctx context.Context, socket string, s settings.Settings, version string
 	go func() { tabs.restore(records); close(restored) }()
 
 	srv := newServer(tabs)
+	srv.build = version
 	go srv.readEvents()
 	srv.wg.Add(1)
 	go srv.accept(ln)
@@ -100,6 +101,7 @@ func loadRecords() ([]store.TabRecord, error) {
 // Server is what Run serves clients with.
 type Server struct {
 	tabs     *Tabs
+	build    string        // the build, told to clients in welcome
 	stopping chan int      // a client asked to restart or shut down
 	done     chan struct{} // closed when the server stops serving
 	wg       sync.WaitGroup

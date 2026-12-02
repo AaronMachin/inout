@@ -111,7 +111,7 @@ func (c *client) handle(m protocol.Message) bool {
 				Text: fmt.Sprintf("this server speaks protocol version %d, not %d", protocol.Version, m.Version)})
 			return false
 		}
-		c.send(protocol.Message{Type: protocol.TypeWelcome, Version: protocol.Version})
+		c.send(protocol.Message{Type: protocol.TypeWelcome, Version: protocol.Version, Build: c.srv.build})
 		c.mu.Lock()
 		c.greeted = true
 		c.mu.Unlock()

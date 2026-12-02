@@ -54,6 +54,9 @@ type Message struct {
 
 	// hello, welcome
 	Version int `json:"version,omitempty"`
+	// Build, in welcome, is the server's build (its version string), so an
+	// app can tell when it is talking to a server from an older build.
+	Build string `json:"build,omitempty"`
 
 	// show: what the client displays, at what size, and which one has focus.
 	Shown   []ShownTab `json:"shown,omitempty"`

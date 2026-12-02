@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -10,23 +11,31 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
+	"github.com/AaronMachin/inout/internal/client"
 	"github.com/AaronMachin/inout/internal/holder"
 	"github.com/AaronMachin/inout/internal/paths"
 	"github.com/AaronMachin/inout/internal/server"
 	"github.com/AaronMachin/inout/internal/settings"
+	"github.com/AaronMachin/inout/internal/version"
 )
 
-// version is set at build time with -ldflags "-X main.version=...".
-var version = "dev"
-
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: inout server | inout hold --id <id> --cols N --rows N --cwd <dir> -- <program...>")
-		os.Exit(2)
+	cmd := ""
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
 	}
 	var err error
-	switch os.Args[1] {
+	switch cmd {
+	case "":
+		err = errors.New("the app isn't built yet")
+	case "keys":
+		err = errors.New("keys isn't built yet")
+	case "version":
+		fmt.Println(version.Version)
+	case "restart":
+		err = restart()
 	case "server":
 		err = serve()
 	case "hold":
@@ -40,6 +49,21 @@ func main() {
 	}
 }
 
+// restart asks a running server to restart, so it is replaced by the build
+// now installed. Without a running server there is nothing to do.
+func restart() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	running, err := client.Restart(ctx)
+	if err != nil {
+		return err
+	}
+	if !running {
+		fmt.Println("No server is running, so there is nothing to restart.")
+	}
+	return nil
+}
+
 // serve runs the server until it is asked to restart or shut down. SIGINT
 // and SIGTERM are a restart: the tabs' programs keep running.
 func serve() error {
@@ -49,7 +73,7 @@ func serve() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return server.Run(ctx, paths.Socket(), s, version)
+	return server.Run(ctx, paths.Socket(), s, version.Version)
 }
 
 // hold runs one tab's holder. It detaches from whatever started it so the tab
