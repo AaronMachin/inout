@@ -49,7 +49,7 @@ func (m *Model) strip() string {
 			{"K/J", "move tab"}, {"1-9", "open"}, {"esc", "back"},
 		})
 	}
-	if m.scrolledBack() {
+	if m.mode == modeTab && m.scrolledBack() {
 		return text.Render(m.scrollHint())
 	}
 	var pairs [][2]string
@@ -86,8 +86,8 @@ func (m *Model) copyStrip(mode, text, muted lipgloss.Style, hints func([][2]stri
 		}
 	}
 	s := mode.Render("Copy")
-	if m.scroll.back > 0 {
-		s += " " + muted.Render("↑ "+strconv.Itoa(m.scroll.back))
+	if back := m.copy.base - m.viewTop(); back > 0 {
+		s += " " + muted.Render("↑ "+strconv.Itoa(back))
 	}
 	s += "  " + hints(pairs)
 	if m.notice != "" {

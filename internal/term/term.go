@@ -271,11 +271,38 @@ func (t *Term) WantsWheel() bool {
 	return t.modes.tracksMouse() || t.modes.alt
 }
 
+// View is the screen and where it sits among the tab's lines, all read at
+// one moment. A line's number is Dropped plus its index from the oldest
+// line held, so the screen's first row is line Dropped+History.
+type View struct {
+	Lines        []string
+	Cursor       uv.Position
+	CursorHidden bool
+	WantsWheel   bool
+	History      int // lines of history held above the screen
+	Dropped      int // lines that have left the top of the history
+}
+
+// View reads the screen, the cursor, the wheel mode and the history's
+// length under one lock, so they agree with each other.
+func (t *Term) View() View {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lines, cursor, hidden := t.screen()
+	sb := t.emu.Scrollback()
+	return View{Lines: lines, Cursor: cursor, CursorHidden: hidden,
+		WantsWheel: t.modes.tracksMouse() || t.modes.alt, History: sb.Len(), Dropped: sb.Dropped()}
+}
+
 // Screen returns one styled string per row, the cursor position and whether
 // the program has hidden the cursor.
 func (t *Term) Screen() (lines []string, cursor uv.Position, cursorHidden bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.screen()
+}
+
+func (t *Term) screen() (lines []string, cursor uv.Position, cursorHidden bool) {
 	rows := t.emu.Height()
 	lines = strings.Split(t.emu.Render(), "\n")
 	if len(lines) > rows {
@@ -312,6 +339,45 @@ func (t *Term) HistoryLen() int {
 func (t *Term) PlainLines(from, count int) []Plain {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.plainLines(from, count)
+}
+
+// Page is rows read by line number (see View).
+type Page struct {
+	From    int // the first row's line number, after clamping to what is held
+	Dropped int
+	// Held is the history lines held, for styled rows, or those plus the
+	// screen's rows, for plain ones.
+	Held   int
+	Styled []string
+	Plain  []Plain
+}
+
+// HistoryPage returns up to count styled history rows from line number
+// first, or plain rows through the history and then the screen.
+func (t *Term) HistoryPage(first, count int, plain bool) Page {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sb := t.emu.Scrollback()
+	p := Page{Dropped: sb.Dropped(), Held: sb.Len()}
+	if plain {
+		p.Held += t.emu.Height()
+	}
+	from := min(max(first-p.Dropped, 0), p.Held)
+	if end := first + count - p.Dropped; end > from {
+		if plain {
+			p.Plain = t.plainLines(from, end-from)
+		} else {
+			for i := from; i < end && i < sb.Len(); i++ {
+				p.Styled = append(p.Styled, sb.Line(i).Render())
+			}
+		}
+	}
+	p.From = p.Dropped + from
+	return p
+}
+
+func (t *Term) plainLines(from, count int) []Plain {
 	sb := t.emu.Scrollback()
 	width, history := t.emu.Width(), sb.Len()
 	total := history + t.emu.Height()

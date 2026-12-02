@@ -3,6 +3,7 @@ package term
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -371,5 +372,37 @@ func TestWideAndCombiningCharactersStayAligned(t *testing.T) {
 	}
 	if c := sb.CellAt(39, 2); c == nil || c.Content != "z" {
 		t.Fatalf("history cell (39,2) = %+v, want z in the last column", c)
+	}
+}
+
+// Line numbers stay put once the history is full: 1500 lines through a
+// 1000-line history drop the oldest, and View and HistoryPage say so.
+func TestHistoryPageByLineNumber(t *testing.T) {
+	sock := startHolder(t, 40, 10, "seq", "1", "1500")
+	tm, _ := attach(t, sock, 40, 10, store.Modes{})
+	waitFor(t, tm, 5*time.Second, "1500 lines", screenHas(tm, "1500"))
+	v := tm.View()
+	if v.History != 1000 || v.Dropped < 400 {
+		t.Fatalf("View: history %d, dropped %d", v.History, v.Dropped)
+	}
+	// seq prints line n on line number n-1.
+	p := tm.HistoryPage(1199, 2, false)
+	if p.From != 1199 || len(p.Styled) != 2 || ansi.Strip(p.Styled[0]) != "1200" {
+		t.Fatalf("styled page from %d: %q", p.From, p.Styled)
+	}
+	p = tm.HistoryPage(1199, 1, true)
+	if p.Plain[0].Text != "1200" || p.Held != 1010 {
+		t.Fatalf("plain page: %+v", p)
+	}
+	// Lines that have dropped off aren't there: a page that starts among
+	// them gives only the rows from the oldest one held.
+	if p := tm.HistoryPage(0, 1, true); p.From != v.Dropped || len(p.Plain) != 0 {
+		t.Fatalf("a dropped line: %+v", p)
+	}
+	if p := tm.HistoryPage(v.Dropped-1, 2, true); p.From != v.Dropped || len(p.Plain) != 1 || p.Plain[0].Text != strconv.Itoa(v.Dropped+1) {
+		t.Fatalf("a page across the oldest line: %+v", p)
+	}
+	if first := strings.TrimSpace(ansi.Strip(v.Lines[0])); first != strconv.Itoa(v.Dropped+v.History+1) {
+		t.Fatalf("screen row 0 %q is not line %d", first, v.Dropped+v.History)
 	}
 }

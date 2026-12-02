@@ -8,7 +8,12 @@ type screen struct {
 	lines      []string
 	cursor     protocol.Cursor
 	wantsWheel bool // the program takes wheel notches (it tracks the mouse or is full screen)
+	hist       int  // lines of history held above the screen
+	dropped    int  // lines that have left the top of the history
 }
+
+// top is the line number of the screen's first row (see scroll.go).
+func (s *screen) top() int { return s.dropped + s.hist }
 
 // apply takes a screen message: a full one replaces every row, any other
 // changes only the rows it gives.
@@ -29,5 +34,5 @@ func (s *screen) apply(m protocol.Message) {
 	if m.Cursor != nil {
 		s.cursor = *m.Cursor
 	}
-	s.wantsWheel = m.WantsWheel
+	s.wantsWheel, s.hist, s.dropped = m.WantsWheel, m.History, m.Dropped
 }

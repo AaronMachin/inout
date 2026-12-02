@@ -15,7 +15,7 @@ import (
 func (m *Model) move(move keys.Move, count int) {
 	c := m.copy
 	_, tabH := m.tabArea()
-	top := -m.scroll.back
+	top := m.scroll.top
 	half := max(tabH/2, 1)
 	switch move {
 	case keys.Up:
@@ -36,7 +36,7 @@ func (m *Model) move(move keys.Move, count int) {
 			d = -d
 		}
 		c.cur.row += d
-		m.scroll.back = max(min(m.scroll.back-d, max(m.scroll.hist, 0)), 0)
+		m.scroll.top += d
 	case keys.ScreenTop:
 		c.cur = pos{top, 0}
 	case keys.ScreenMiddle:

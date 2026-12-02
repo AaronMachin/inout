@@ -75,17 +75,32 @@ func (r region) columns(row, width int) (from, to int, ok bool) {
 	return from, to, to > from
 }
 
+// wholeCells widens [from, to) so it doesn't split a wide character of
+// text: a start on a character's second half moves back onto it, and an
+// end inside one moves past it.
+func wholeCells(text string, from, to int) (int, int) {
+	row := cells(text)
+	if from > 0 && from < len(row) && row[from] == "" {
+		from--
+	}
+	if to > 0 && to < len(row) && row[to] == "" {
+		to++
+	}
+	return from, to
+}
+
 // highlight draws the selection over a styled row.
 func (c *copyMode) highlight(row int, line string, t theme.Theme) string {
 	r, ok := c.region()
 	if !ok {
 		return line
 	}
-	width := ansi.StringWidth(strings.TrimRight(ansi.Strip(line), " "))
-	from, to, ok := r.columns(row, width)
+	text := strings.TrimRight(ansi.Strip(line), " ")
+	from, to, ok := r.columns(row, ansi.StringWidth(text))
 	if !ok {
 		return line
 	}
+	from, to = wholeCells(text, from, to)
 	mid := ansi.Strip(ansi.Cut(line, from, to))
 	mid += strings.Repeat(" ", max(to-from-ansi.StringWidth(mid), 0))
 	style := lipgloss.NewStyle().Background(t.Accent).Foreground(t.Surface)
@@ -100,12 +115,14 @@ func (m *Model) mouse(msg tea.MouseMsg) {
 	if e.Button != tea.MouseLeft && !(m.copy != nil && m.copy.dragging) {
 		return
 	}
-	// Where the press is, worked out before copy mode's gutter can move the text.
 	tabW, tabH := m.tabArea()
 	x, y := e.X-m.barWidth()-m.gutter, e.Y
+	at := func(c *copyMode) pos {
+		return pos{m.scroll.top + max(min(y, tabH-1), 0), max(min(x+c.pan, c.cols-1), 0)}
+	}
 	switch msg.(type) {
 	case tea.MouseClickMsg:
-		if m.link != linkUp || x < 0 || x >= tabW || y >= tabH || m.focused == "" {
+		if m.link != linkUp || x < 0 || x >= tabW-m.gutter || y >= tabH || m.focused == "" {
 			return
 		}
 		switch m.mode {
@@ -120,12 +137,11 @@ func (m *Model) mouse(msg tea.MouseMsg) {
 			return
 		}
 		c := m.copy
-		c.cur = pos{y - m.scroll.back, max(min(x, c.cols-1), 0)}
+		c.cur = at(c)
 		c.anchor, c.sel, c.dragging = c.cur, selNone, true
 	case tea.MouseMotionMsg:
 		if c := m.copy; c != nil && c.dragging {
-			c.cur = pos{max(min(y, tabH-1), 0) - m.scroll.back, max(min(x, c.cols-1), 0)}
-			c.sel = selChars
+			c.cur, c.sel = at(c), selChars
 		}
 	case tea.MouseReleaseMsg:
 		c := m.copy
@@ -152,13 +168,13 @@ type copyJob struct {
 // copied straight away; history rows are asked for first.
 func (m *Model) copyRegion(r region) {
 	c := m.copy
-	tab, hist := m.scroll.tab, m.scroll.hist
+	tab, base := m.scroll.tab, c.base
 	job := &copyJob{region: r}
-	for row := max(r.top, 0); row <= r.bottom && row < len(c.snapText); row++ {
-		job.screen = append(job.screen, c.snapText[row])
+	for row := max(r.top, base); row <= r.bottom && row-base < len(c.snapText); row++ {
+		job.screen = append(job.screen, c.snapText[row-base])
 	}
 	m.leaveCopy()
-	if r.top >= 0 || hist < 0 {
+	if r.top >= base {
 		m.writeClipboard(regionText(r, job.screen))
 		return
 	}
@@ -166,15 +182,20 @@ func (m *Model) copyRegion(r region) {
 	job.id = "copy-" + strconv.Itoa(m.reqSeq)
 	m.pendingCopy = job
 	m.send(protocol.Message{Type: protocol.TypeHistory, ID: job.id, Tab: tab, Plain: true,
-		From: hist + r.top, Count: min(r.bottom, -1) - r.top + 1})
+		From: r.top, Count: min(r.bottom, base-1) - r.top + 1})
 }
 
-// finishCopy copies a region once its history rows have come.
+// finishCopy copies a region once its history rows have come. Lines that
+// dropped off the history meanwhile are left out.
 func (m *Model) finishCopy(msg protocol.Message) {
 	job := m.pendingCopy
 	m.pendingCopy = nil
+	r := job.region
+	if msg.From > r.top {
+		r.top, r.start = msg.From, 0
+	}
 	rows := append(append([]protocol.PlainLine(nil), msg.PlainLines...), job.screen...)
-	m.writeClipboard(regionText(job.region, rows))
+	m.writeClipboard(regionText(r, rows))
 }
 
 // regionText is the text r takes from rows (its rows, top to bottom). A
@@ -189,6 +210,7 @@ func regionText(r region, rows []protocol.PlainLine) string {
 			from, to, ok := r.columns(r.top+i, ansi.StringWidth(text))
 			text = ""
 			if ok {
+				from, to = wholeCells(row.Text, from, to)
 				text = ansi.Cut(row.Text, from, to)
 			}
 		}

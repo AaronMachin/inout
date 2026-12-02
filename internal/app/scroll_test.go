@@ -35,7 +35,24 @@ func (h *harness) fill(rows []protocol.PlainLine, cursor protocol.Cursor) {
 	for y := range testTabH {
 		lines[y] = rows[hist+y].Text
 	}
-	h.server(protocol.Message{Type: protocol.TypeScreen, Tab: "a", Rows: testTabH, Full: true, Lines: lines, Cursor: &cursor})
+	h.server(protocol.Message{Type: protocol.TypeScreen, Tab: "a", Rows: testTabH, Full: true, Lines: lines,
+		Cursor: &cursor, History: hist, Dropped: h.dropped})
+}
+
+// stream is the program printing text: each line scrolls the screen up one
+// row into the history, and once the history holds h.keep lines the oldest
+// drop off its top.
+func (h *harness) stream(text ...string) {
+	h.t.Helper()
+	rows := h.rows
+	for _, t := range text {
+		rows = append(rows, protocol.PlainLine{Text: t})
+	}
+	if over := len(rows) - testTabH - h.keep; h.keep > 0 && over > 0 {
+		rows = rows[over:]
+		h.dropped += over
+	}
+	h.fill(rows, protocol.Cursor{Y: testTabH - 1})
 }
 
 // pump answers the window's history requests from h.rows until it asks for
@@ -65,20 +82,23 @@ func (h *harness) pump() int {
 	}
 }
 
+// historyReply answers q as the server does: From and the rows are line
+// numbers, the lines dropped plus the index into h.rows.
 func (h *harness) historyReply(q protocol.Message) protocol.Message {
-	hist := len(h.rows) - testTabH
-	reply := protocol.Message{Type: protocol.TypeHistory, ID: q.ID, Tab: q.Tab}
+	held := len(h.rows) - testTabH
 	if q.Plain {
-		reply.Total = len(h.rows)
-		reply.From = min(max(q.From, 0), reply.Total)
-		reply.PlainLines = h.rows[reply.From:min(reply.From+q.Count, reply.Total)]
+		held = len(h.rows)
+	}
+	from := min(max(q.From-h.dropped, 0), held)
+	end := min(max(q.From+q.Count-h.dropped, from), held)
+	reply := protocol.Message{Type: protocol.TypeHistory, ID: q.ID, Tab: q.Tab, Total: held, Dropped: h.dropped, From: h.dropped + from}
+	if q.Plain {
+		reply.PlainLines = h.rows[from:end]
 		return reply
 	}
-	reply.Total = hist
-	reply.From = min(max(q.From, 0), hist)
 	reply.Lines = map[int]string{}
-	for i := reply.From; i < min(reply.From+q.Count, hist); i++ {
-		reply.Lines[i] = h.rows[i].Text
+	for i := from; i < end; i++ {
+		reply.Lines[h.dropped+i] = h.rows[i].Text
 	}
 	return reply
 }
@@ -130,7 +150,7 @@ func TestWheelGoesToAProgramThatWantsIt(t *testing.T) {
 	if w.Tab != "a" || !w.Up || w.X != 5 || w.Y != 2 {
 		t.Fatalf("wheel %+v", w)
 	}
-	if h.m.scroll.back != 0 {
+	if h.m.scroll.on {
 		t.Fatal("the window scrolled itself as well")
 	}
 }
@@ -207,40 +227,79 @@ func TestScrollingBackHoldsAtMostTwoScreens(t *testing.T) {
 func TestGutterWhileScrolledBack(t *testing.T) {
 	h := start(t, withLineNumbers(t, "copy"), 120, 10, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
-	if h.m.gutter != 0 || strings.HasPrefix(strings.TrimSpace(h.tabRow(0)), "9") {
+	if h.m.gutter != 0 {
 		t.Fatalf("a gutter on the live screen: %q", h.tabRow(0))
 	}
 	h.srv.take()
-	h.update(wheel(true, 40, 3))
-	h.pump()
+	for range 2 {
+		h.update(wheel(true, 40, 3))
+		h.pump()
+	}
 	if h.m.gutter == 0 {
 		t.Fatal("no gutter while scrolled back")
 	}
-	show := h.srv.last(t, protocol.TypeShow)
-	if show.Shown[0].Cols != testTabW-h.m.gutter {
-		t.Fatalf("show while the gutter shows: %+v, gutter %d", show.Shown, h.m.gutter)
-	}
-	// The program's cursor is on screen row 8, three rows below the view.
-	for y, want := range map[int]string{0: "11", 8: "3"} {
+	// The program's cursor is on screen row 8, six rows below the view.
+	for y, want := range map[int]string{0: "14", 8: "6"} {
 		if got := h.gutterAt(y); got != want {
 			t.Errorf("gutter row %d: %q, want %q", y, got, want)
 		}
 	}
-	if !strings.Contains(h.tabRow(0), "line 39") {
-		t.Fatalf("row 0 %q", h.tabRow(0))
+	if got := h.textAt(0); got != "line 36" {
+		t.Fatalf("row 0 %q", got)
 	}
-	// Scrolling further keeps the width, so no new show.
-	h.update(wheel(true, 40, 3))
-	h.pump()
-	h.srv.none(t, protocol.TypeShow)
-
 	h.update(wheel(false, 40, 3))
 	h.update(wheel(false, 40, 3))
 	if h.m.gutter != 0 {
 		t.Fatal("the gutter stayed on the live screen")
 	}
-	if show := h.srv.last(t, protocol.TypeShow); show.Shown[0].Cols != testTabW {
-		t.Fatalf("show back on the live screen: %+v", show.Shown)
+	// With "copy" the gutter never resizes the program.
+	h.srv.none(t, protocol.TypeShow)
+}
+
+func TestGutterKeepsFullWidthHistory(t *testing.T) {
+	h := start(t, withLineNumbers(t, "copy"), 120, 10, threeTabs)
+	rows := numbered(50)
+	rows[30].Text = strings.Repeat("a", testTabW-1) + "Z"
+	h.fill(rows, protocol.Cursor{Y: 8})
+	h.copyKeys("ctrl+x", "1", "9", "k", "$")
+	if c := h.m.copy.cur; c.row != 30 || c.col != testTabW-1 {
+		t.Fatalf("cursor %+v", c)
+	}
+	cur := h.m.View().Cursor
+	if cur == nil || cur.X != 119 || cur.Y != 0 {
+		t.Fatalf("the cursor in the last column isn't on screen: %+v", cur)
+	}
+	if row := h.tabRow(0); !strings.HasSuffix(row, "aZ") {
+		t.Fatalf("the last column isn't shown: %q", row)
+	}
+	h.copyKeys("v")
+	if !strings.Contains(h.view()[0], "Z") || !strings.Contains(h.view()[0], "\x1b[") {
+		t.Fatalf("no highlight: %q", h.view()[0])
+	}
+	// Back at the start of the row the view pans back.
+	h.copyKeys("v", "0")
+	if row := h.tabRow(0); !strings.Contains(row, " aaaa") {
+		t.Fatalf("not panned back: %q", row)
+	}
+}
+
+func TestStreamingOutputLeavesAScrolledViewStill(t *testing.T) {
+	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h.fill(numbered(50), protocol.Cursor{Y: 8})
+	h.update(wheel(true, 40, 3))
+	h.pump()
+	want := h.textAt(0)
+	for i := range 20 {
+		h.stream(fmt.Sprintf("new %d", i))
+		h.pump()
+		for y := range testTabH {
+			if got := h.textAt(y); y == 0 && got != want || got == "" {
+				t.Fatalf("after %d new lines row %d is %q (row 0 was %q)\n%s", i+1, y, got, want, h.plain())
+			}
+		}
+	}
+	if !strings.Contains(h.plain(), "↑ 23 lines back") {
+		t.Fatalf("strip:\n%s", h.plain())
 	}
 }
 
@@ -277,12 +336,22 @@ func TestGutterAlways(t *testing.T) {
 	if show := h.srv.last(t, protocol.TypeShow); show.Shown[0].Cols != testTabW-h.m.gutter {
 		t.Fatalf("show %+v", show.Shown)
 	}
+	// The cursor's row counts from the oldest line held, as off the live screen.
+	if got := h.gutterAt(8); got != "50" {
+		t.Errorf("cursor row: %q", got)
+	}
 	if got := h.gutterAt(7); got != "1" {
 		t.Errorf("row above the cursor: %q", got)
 	}
 	if !strings.Contains(h.tabRow(8), "line 50") {
 		t.Errorf("row 8: %q", h.tabRow(8))
 	}
+	// Scrolling and copy mode keep the width the program already has.
+	h.srv.take()
+	h.update(wheel(true, 40, 3))
+	h.pump()
+	h.copyKeys("ctrl+x", "k", "q")
+	h.srv.none(t, protocol.TypeShow)
 }
 
 func TestGutterOff(t *testing.T) {

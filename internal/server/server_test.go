@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/AaronMachin/inout/internal/paths"
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/AaronMachin/inout/internal/protocol"
 	"github.com/AaronMachin/inout/internal/settings"
 	"github.com/AaronMachin/inout/internal/store"
@@ -804,5 +806,44 @@ func TestRunningFollowsTheForegroundProgram(t *testing.T) {
 	c.next("idle again after ctrl+c", running(false))
 	if took := time.Since(at); took > within {
 		t.Errorf("idle took %v to show, more than %v", took, within)
+	}
+}
+
+// Screens say where they sit among the tab's lines, and history is asked
+// for by line number, which still names the same line once the 1000-line
+// history is full and lines drop off its top.
+func TestScreensCarryTheirLineNumbers(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	id := c.newTab("command", "sh", "-c", "seq 1 1500; sleep 10")
+	c.show(id, 80, 24, id)
+	s := c.next("the screen with 1500", func(m protocol.Message) bool {
+		if m.Type != protocol.TypeScreen || m.Tab != id {
+			return false
+		}
+		for _, l := range m.Lines {
+			if strings.TrimSpace(ansi.Strip(l)) == "1500" {
+				return true
+			}
+		}
+		return false
+	})
+	if s.History != 1000 || s.Dropped == 0 {
+		t.Fatalf("screen history %d dropped %d, want a full 1000-line history", s.History, s.Dropped)
+	}
+	// The screen's first row is line Dropped+History, which seq printed as
+	// that number plus one; the line above it is that number.
+	above := s.Dropped + s.History - 1
+	c.send(protocol.Message{Type: protocol.TypeHistory, ID: "h", Tab: id, From: above, Count: 1, Plain: true})
+	h := c.next("the history reply", func(m protocol.Message) bool { return m.Type == protocol.TypeHistory && m.ID == "h" })
+	if h.From != above || h.Dropped != s.Dropped || len(h.PlainLines) != 1 || h.PlainLines[0].Text != strconv.Itoa(above+1) {
+		t.Fatalf("history at line %d: %+v", above, h)
+	}
+	c.send(protocol.Message{Type: protocol.TypeHistory, ID: "s", Tab: id, From: above, Count: 1})
+	h = c.next("the styled reply", func(m protocol.Message) bool { return m.Type == protocol.TypeHistory && m.ID == "s" })
+	if got := strings.TrimSpace(ansi.Strip(h.Lines[above])); got != strconv.Itoa(above+1) {
+		t.Fatalf("styled line %d = %q", above, got)
 	}
 }

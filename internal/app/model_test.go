@@ -116,7 +116,10 @@ type harness struct {
 	m      *Model
 	srv    *fakeServer
 	copied []string             // what the window wrote to the clipboard
-	rows   []protocol.PlainLine // tab a's text, history then screen, for pump
+	rows   []protocol.PlainLine // tab a's lines held, history then screen, for pump
+	// dropped is the lines that have left the top of tab a's history, and
+	// keep is how many history lines it holds before more drop (0: no limit).
+	dropped, keep int
 }
 
 func start(t *testing.T, s settings.Settings, w, h int, tabs []protocol.TabInfo) *harness {

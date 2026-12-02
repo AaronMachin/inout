@@ -99,3 +99,23 @@ func TestScrollbackTrimsBlanks(t *testing.T) {
 		t.Fatalf("expected the scrollback to keep its copy, got %q", got)
 	}
 }
+
+// InOut patch: Dropped counts the lines that have left the top, so a line's
+// number from the first line ever pushed is Dropped() + its index.
+func TestScrollbackDropped(t *testing.T) {
+	sb := NewScrollback(3)
+	for i := range 5 {
+		sb.Push(testLine(fmt.Sprint(i), 4))
+	}
+	if sb.Dropped() != 2 || lineText(sb.Line(0))[:1] != "2" {
+		t.Fatalf("dropped %d, oldest %q", sb.Dropped(), lineText(sb.Line(0)))
+	}
+	sb.SetMaxLines(2)
+	if sb.Dropped() != 3 {
+		t.Fatalf("after shrinking: dropped %d", sb.Dropped())
+	}
+	sb.Clear()
+	if sb.Dropped() != 5 || sb.Len() != 0 {
+		t.Fatalf("after clearing: dropped %d, len %d", sb.Dropped(), sb.Len())
+	}
+}

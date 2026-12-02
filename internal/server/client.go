@@ -340,6 +340,7 @@ func (c *client) runView(v *view) {
 	var last []string
 	var lastCursor protocol.Cursor
 	var lastWheel bool
+	var lastHistory, lastDropped int
 	var sentAt time.Time
 	for {
 		select {
@@ -369,16 +370,16 @@ func (c *client) runView(v *view) {
 		if tab == nil {
 			continue
 		}
-		lines, pos, hidden := tab.Term.Screen()
-		wheel := tab.Term.WantsWheel()
-		cursor := protocol.Cursor{X: pos.X, Y: pos.Y, Hidden: hidden}
+		tv := tab.Term.View()
+		lines, wheel := tv.Lines, tv.WantsWheel
+		cursor := protocol.Cursor{X: tv.Cursor.X, Y: tv.Cursor.Y, Hidden: tv.CursorHidden}
 
 		c.mu.Lock()
 		full, focus := v.full || len(lines) != len(last), v.focus
 		v.full, v.focus = false, false
 		c.mu.Unlock()
 		m := protocol.Message{Type: protocol.TypeScreen, Tab: v.tab, Rows: len(lines), Full: full,
-			Lines: map[int]string{}, Cursor: &cursor, WantsWheel: wheel}
+			Lines: map[int]string{}, Cursor: &cursor, WantsWheel: wheel, History: tv.History, Dropped: tv.Dropped}
 		if focus {
 			m.Focused = v.tab
 		}
@@ -387,7 +388,10 @@ func (c *client) runView(v *view) {
 				m.Lines[y] = l
 			}
 		}
-		if !full && !focus && len(m.Lines) == 0 && cursor == lastCursor && wheel == lastWheel {
+		// A line can scroll into history without the screen changing (a
+		// stream of the same line), and the app needs to know it moved.
+		if !full && !focus && len(m.Lines) == 0 && cursor == lastCursor && wheel == lastWheel &&
+			tv.History == lastHistory && tv.Dropped == lastDropped {
 			continue
 		}
 		q := &queuedScreen{msg: m, written: make(chan struct{})}
@@ -402,6 +406,7 @@ func (c *client) runView(v *view) {
 			return
 		}
 		last, lastCursor, lastWheel, sentAt = lines, cursor, wheel, time.Now()
+		lastHistory, lastDropped = tv.History, tv.Dropped
 	}
 }
 
@@ -522,7 +527,7 @@ func (c *client) write() {
 
 // history answers a history request, from the tab's input goroutine (the
 // Term calls wait on the tab): styled scrollback lines, or unstyled rows
-// through the scrollback and then the screen.
+// through the scrollback and then the screen, by line number.
 func (c *client) history(m protocol.Message) {
 	if c.srv.tabs.Get(m.Tab) == nil {
 		c.fail(m.ID, "no such tab")
@@ -538,20 +543,17 @@ func (c *client) history(m protocol.Message) {
 
 func historyReply(tm *term.Term, m protocol.Message) protocol.Message {
 	reply := protocol.Message{Type: protocol.TypeHistory, ID: m.ID, Tab: m.Tab}
+	p := tm.HistoryPage(m.From, m.Count, m.Plain)
+	reply.From, reply.Dropped, reply.Total = p.From, p.Dropped, p.Held
 	if m.Plain {
-		screen, _, _ := tm.Screen()
-		reply.Total = tm.HistoryLen() + len(screen)
-		reply.From = min(max(m.From, 0), reply.Total)
-		for _, p := range tm.PlainLines(reply.From, m.Count) {
-			reply.PlainLines = append(reply.PlainLines, protocol.PlainLine{Text: p.Text, Wrapped: p.Wrapped})
+		for _, r := range p.Plain {
+			reply.PlainLines = append(reply.PlainLines, protocol.PlainLine{Text: r.Text, Wrapped: r.Wrapped})
 		}
 		return reply
 	}
-	reply.Total = tm.HistoryLen()
-	reply.From = min(max(m.From, 0), reply.Total)
 	reply.Lines = map[int]string{}
-	for i, l := range tm.History(reply.From, m.Count) {
-		reply.Lines[reply.From+i] = l
+	for i, l := range p.Styled {
+		reply.Lines[p.From+i] = l
 	}
 	return reply
 }

@@ -19,6 +19,9 @@ type Scrollback struct {
 	lines    []uv.Line
 	head     int
 	maxLines int
+	// dropped counts the lines that have left the buffer (InOut patch, see
+	// PATCHES.md).
+	dropped int
 }
 
 // NewScrollback creates a new scrollback buffer with the given maximum number of lines.
@@ -70,6 +73,7 @@ func (s *Scrollback) pushRow(line uv.Line, used int) {
 		old = slices.Clone(line[:n])
 	}
 	s.lines[s.head] = old
+	s.dropped++
 	s.head++
 	if s.head == len(s.lines) {
 		s.head = 0
@@ -118,6 +122,17 @@ func (s *Scrollback) Len() int {
 	return len(s.lines)
 }
 
+// Dropped returns how many lines have left the buffer, by being pushed out
+// when it was full, by SetMaxLines or by Clear. A line's number counted
+// from the first line ever pushed is Dropped() plus its index, which
+// doesn't change as lines are added (InOut patch, see PATCHES.md).
+func (s *Scrollback) Dropped() int {
+	if s == nil {
+		return 0
+	}
+	return s.dropped
+}
+
 // MaxLines returns the maximum number of lines the scrollback buffer can hold.
 func (s *Scrollback) MaxLines() int {
 	if s == nil {
@@ -136,6 +151,7 @@ func (s *Scrollback) SetMaxLines(maxLines int) {
 	lines := s.Lines()
 	if len(lines) > maxLines {
 		// Remove oldest lines
+		s.dropped += len(lines) - maxLines
 		lines = lines[len(lines)-maxLines:]
 	}
 	// Copy the lines in order into a new buffer, which also lets go of the
@@ -184,6 +200,7 @@ func (s *Scrollback) Clear() {
 	if s == nil {
 		return
 	}
+	s.dropped += len(s.lines)
 	clear(s.lines)
 	s.lines = s.lines[:0]
 	s.head = 0

@@ -78,7 +78,9 @@ type Message struct {
 	Y   int  `json:"y,omitempty"`
 	Mod int  `json:"mod,omitempty"`
 
-	// history request. Plain asks for text without styling.
+	// history request. Plain asks for text without styling. From is a line
+	// number: Dropped plus the index from the oldest line held, so it names
+	// the same line however many have dropped off since.
 	From  int  `json:"from,omitempty"`
 	Count int  `json:"count,omitempty"`
 	Plain bool `json:"plain,omitempty"`
@@ -101,10 +103,17 @@ type Message struct {
 	Full       bool           `json:"full,omitempty"`
 	Cursor     *Cursor        `json:"cursor,omitempty"`
 	WantsWheel bool           `json:"wantsWheel,omitempty"`
+	// History is the lines of history held above the screen and Dropped
+	// the lines that have left the top of it, read with the screen, so the
+	// screen's first row is line Dropped+History. Dropped is also in a
+	// history reply.
+	History int `json:"history,omitempty"`
+	Dropped int `json:"dropped,omitempty"`
 
-	// history reply: total lines held, and the unstyled rows when asked for.
-	// From (above) is where the reply actually starts, which differs from the
-	// request when it was clamped.
+	// history reply: total lines held (history, plus the screen's rows for
+	// plain ones), and the unstyled rows when asked for. From (above) is the
+	// line number the reply actually starts at, which differs from the
+	// request when it was clamped; Lines are keyed by line number too.
 	Total      int         `json:"total,omitempty"`
 	PlainLines []PlainLine `json:"plainLines,omitempty"`
 }

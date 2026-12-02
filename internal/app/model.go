@@ -94,7 +94,8 @@ type Model struct {
 
 	scroll      scrollback // how far the focused tab is scrolled back
 	copy        *copyMode  // copy mode, while it's on
-	gutter      int        // the line number gutter's width, as the last show allowed for
+	gutter      int        // the line number gutter's width
+	sentShrink  int        // the columns the last show took off the tab for the gutter
 	clipboard   func(string) error
 	reqSeq      int      // numbers history requests
 	pendingCopy *copyJob // a copy waiting for history rows
@@ -226,15 +227,16 @@ func (m *Model) barWidth() int {
 }
 
 // sendShow tells the server what the window shows: the focused tab at the
-// tab area's size.
+// tab area's size, less the gutter with lineNumbers "always".
 func (m *Model) sendShow() {
 	if m.w == 0 || m.h == 0 {
 		return
 	}
 	show := protocol.Message{Type: protocol.TypeShow, Focused: m.focused}
+	m.sentShrink = m.shrink()
 	if m.focused != "" {
 		w, h := m.tabArea()
-		show.Shown = []protocol.ShownTab{{Tab: m.focused, Cols: w - m.gutter, Rows: h}}
+		show.Shown = []protocol.ShownTab{{Tab: m.focused, Cols: w - m.sentShrink, Rows: h}}
 	}
 	m.send(show)
 }

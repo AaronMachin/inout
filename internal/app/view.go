@@ -60,17 +60,17 @@ func (m *Model) cursor(barW, tabW, tabH int) *tea.Cursor {
 		if c.search != nil {
 			return tea.NewCursor(min(1+c.search.Cursor(), m.w-1), m.h-1)
 		}
-		y := c.cur.row + m.scroll.back
-		if y < 0 || y >= tabH || x0+c.cur.col >= m.w {
+		x, y := x0+c.cur.col-c.pan, c.cur.row-m.viewTop()
+		if y < 0 || y >= tabH || x >= m.w {
 			return nil
 		}
-		return tea.NewCursor(x0+c.cur.col, y)
+		return tea.NewCursor(x, y)
 	}
 	s := m.screens[m.focused]
 	if s == nil || s.cursor.Hidden || s.cursor.X >= tabW-m.gutter {
 		return nil
 	}
-	y := s.cursor.Y + m.scroll.back
+	y := s.top() + s.cursor.Y - m.viewTop()
 	if y >= tabH {
 		return nil
 	}

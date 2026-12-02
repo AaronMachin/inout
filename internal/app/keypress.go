@@ -21,8 +21,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	m.notice = ""
-	if m.scrolledBack() {
-		// Any key returns to the live screen, and still does what it does there.
+	if m.scrolledBack() && !m.keepsScroll(k) {
+		// Any key returns to the live screen, and still does what it does
+		// there, except copy mode's keys: copy mode starts where you are.
 		m.toLive()
 	}
 	switch m.mode {
@@ -78,6 +79,21 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	m.sendKey(msg)
 	return nil
+}
+
+// keepsScroll reports whether k, pressed while scrolled back, leaves the
+// view where it is: the copy-mode key, the prefix, and the copy-mode key
+// after the prefix.
+func (m *Model) keepsScroll(k string) bool {
+	switch m.mode {
+	case modeTab:
+		a, ok := m.keymap.Direct(k)
+		return k == m.keymap.Prefix() || ok && a == keys.CopyMode
+	case modePrefix:
+		a, ok := m.keymap.AfterPrefix(k)
+		return ok && a == keys.CopyMode
+	}
+	return false
 }
 
 // sendKey sends a key to the focused tab's program.

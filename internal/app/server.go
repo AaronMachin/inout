@@ -75,6 +75,9 @@ func (m *Model) fromServer(msg protocol.Message) {
 			m.focused = msg.Focused
 			m.leaveCopy()
 		}
+		if msg.Tab == m.focused {
+			m.screenChanged()
+		}
 	case protocol.TypeHistory:
 		m.historyReply(msg)
 	case protocol.TypeError:

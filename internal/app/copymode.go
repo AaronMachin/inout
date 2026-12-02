@@ -15,8 +15,7 @@ import (
 	"github.com/AaronMachin/inout/internal/protocol"
 )
 
-// pos is a place in copy mode's view. row counts from the top of the
-// screen as it was when copy mode started, so history rows are negative.
+// pos is a place in copy mode: a line number (see scroll.go) and a column.
 type pos struct{ row, col int }
 
 type selection int
@@ -31,11 +30,13 @@ const (
 type copyMode struct {
 	snapshot []string             // the screen's styled rows when copy mode started
 	snapText []protocol.PlainLine // the same rows as text
-	cols     int                  // the tab's width then
+	base     int                  // the line number of the snapshot's first row
+	cols     int                  // the width the program drew it at
 
 	cur, anchor pos
 	sel         selection
 	inclusive   bool // vim on: a selection takes the cell under the cursor too
+	pan         int  // columns the view is panned right to show the cursor
 	nav         *keys.Nav
 	op          string // "y" or "yi" waiting for the rest of an operator
 	search      *Input // the search being typed
@@ -44,33 +45,33 @@ type copyMode struct {
 	dragging    bool
 }
 
-// startCopy freezes the focused tab's view where it is and starts copy mode
-// with the cursor where the program has it.
+// startCopy freezes the focused tab's view where it is, scrolled back or
+// not, and starts copy mode with the cursor where the program has it.
 func (m *Model) startCopy() {
-	if m.focused == "" || m.link != linkUp {
+	s := m.screens[m.focused]
+	if s == nil || m.link != linkUp {
 		return
 	}
 	tabW, tabH := m.tabArea()
-	if m.scroll.tab != m.focused {
-		m.scroll = newScrollback(m.focused)
-	}
-	m.scroll.frozen = true
 	c := &copyMode{
 		snapshot: make([]string, tabH), snapText: make([]protocol.PlainLine, tabH),
-		cols: tabW - m.gutter, nav: keys.NewTextNav(m.set.Vim), inclusive: m.set.Vim,
+		base: s.top(), cols: tabW - m.sentShrink, nav: keys.NewTextNav(m.set.Vim), inclusive: m.set.Vim,
+		cur: pos{s.top() + s.cursor.Y, s.cursor.X},
 	}
-	if s := m.screens[m.focused]; s != nil {
-		copy(c.snapshot, s.lines)
-		c.cur = pos{s.cursor.Y, s.cursor.X}
-	}
+	copy(c.snapshot, s.lines)
 	for i, l := range c.snapshot {
 		text := strings.TrimRight(ansi.Strip(l), " ")
 		// A row that fills the width runs on into the next, as the server judges history rows.
 		c.snapText[i] = protocol.PlainLine{Text: text, Wrapped: ansi.StringWidth(text) >= c.cols}
 	}
+	if !m.scroll.on {
+		m.scroll = newScrollback(m.focused)
+		m.scroll.on, m.scroll.top = true, c.base
+	}
 	m.copy, m.mode = c, modeCopy
 	c.cur.col = max(min(c.cur.col, c.cols-1), 0)
 	c.keepInView(m)
+	m.showCursor()
 	m.fetch()
 }
 
@@ -83,40 +84,49 @@ func (m *Model) leaveCopy() {
 	m.toLive()
 }
 
-// firstRow and lastRow are the rows the cursor can reach.
-func (m *Model) firstRow() int { return -max(m.scroll.hist, 0) }
-func (m *Model) lastRow() int  { return len(m.copy.snapshot) - 1 }
+// firstRow and lastRow are the lines the cursor can reach: the oldest line
+// the tab still holds, and the frozen screen's last row.
+func (m *Model) firstRow() int { return m.oldest() }
+func (m *Model) lastRow() int  { return m.copy.base + len(m.copy.snapshot) - 1 }
 
 // keepInView moves the cursor into the view after the view moved.
 func (c *copyMode) keepInView(m *Model) {
 	_, tabH := m.tabArea()
-	top := -m.scroll.back
+	top := m.scroll.top
 	c.cur.row = max(min(c.cur.row, top+tabH-1), top)
 }
 
-// showCursor moves the view to show the cursor after it moved.
+// showCursor moves the view to show the cursor after it moved: up or down,
+// and sideways when the gutter leaves too little room for the frozen rows.
 func (m *Model) showCursor() {
-	_, tabH := m.tabArea()
-	top := -m.scroll.back
-	row := m.copy.cur.row
-	if row < top {
-		top = row
-	} else if row >= top+tabH {
-		top = row - tabH + 1
+	c := m.copy
+	tabW, tabH := m.tabArea()
+	top := m.scroll.top
+	if c.cur.row < top {
+		top = c.cur.row
+	} else if c.cur.row >= top+tabH {
+		top = c.cur.row - tabH + 1
 	}
-	m.scroll.back = max(min(-top, max(m.scroll.hist, 0)), 0)
+	m.scroll.top = max(min(top, c.base), m.oldest())
+	room := max(tabW-m.gutterWidth(), 1)
+	if c.cur.col < c.pan {
+		c.pan = c.cur.col
+	} else if c.cur.col >= c.pan+room {
+		c.pan = c.cur.col - room + 1
+	}
 }
 
-// rowText is a row's text: the frozen screen's, or the history row's when
+// rowText is a line's text: the frozen screen's, or the history row's when
 // the window holds it.
 func (m *Model) rowText(row int) protocol.PlainLine {
-	if row >= 0 {
-		if row < len(m.copy.snapText) {
-			return m.copy.snapText[row]
+	c := m.copy
+	if row >= c.base {
+		if i := row - c.base; i < len(c.snapText) {
+			return c.snapText[i]
 		}
 		return protocol.PlainLine{}
 	}
-	return m.scroll.plain[m.scroll.hist+row]
+	return m.scroll.plain[row]
 }
 
 // copyKey handles a key in copy mode.

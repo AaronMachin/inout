@@ -3,7 +3,7 @@
 This is a copy of `github.com/charmbracelet/x/vt` at
 `v0.1.2-0.20261201154430-9873cb51a918` (the newest commit on main when it was
 copied, 3 December 2026), used through a `replace` in InOut's go.mod. It
-differs from upstream in one place only.
+differs from upstream in two places.
 
 ## Wide characters wrap whole at the end of a row
 
@@ -35,3 +35,17 @@ tests still pass with the patch (`go test ./...` in this directory).
 
 Drop this copy and the `replace` once upstream wraps wide characters itself:
 run that test against the new upstream version first.
+
+## The scrollback counts the lines it drops
+
+File: `scrollback.go`: a `dropped` field, `Dropped()`, and the three places
+lines leave the buffer (the ring overwriting its oldest line, `SetMaxLines`
+and `Clear`) adding to it.
+
+Why: the app asks for history rows by index. Once the buffer is full, every
+new line moves every index down by one, so an index the app held a moment
+ago now names a different line. `Dropped() + index` is a line's number from
+the first line ever pushed, which stays the same, so the server can hand
+out line numbers that don't shift.
+
+Covered by `TestScrollbackDropped` in this directory.

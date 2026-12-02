@@ -1,8 +1,10 @@
 package app
 
 // This file is the gutter of relative line numbers down the left of the
-// tab area. Its width comes out of the tab's columns, so the program draws
-// beside it rather than under it.
+// tab area. With "always" its width comes out of the tab's columns for
+// good, so the program draws beside it. With "copy" it never resizes the
+// program: history and copy mode's frozen screen keep their full width,
+// and copy mode pans the view sideways to keep its cursor in sight.
 
 import (
 	"fmt"
@@ -12,8 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// gutterMinDigits is the fewest digits the gutter makes room for, so it
-// doesn't change width (and resize the tab) as numbers grow past 9 and 99.
+// gutterMinDigits is the fewest digits the gutter makes room for.
 // gutterMinTab is the narrowest the tab may be left beside a gutter.
 const gutterMinDigits, gutterMinTab = 3, 10
 
@@ -25,69 +26,69 @@ func (m *Model) gutterShown() bool {
 	case "always":
 		return true
 	case "copy":
-		// Not for a mouse drag: it would move the text under the pointer,
-		// and a click would resize the tab twice.
-		return m.copy != nil && !m.copy.mouse || m.scroll.back > 0
+		// Not for a mouse drag: the text under the pointer would move.
+		return m.copy != nil && !m.copy.mouse || m.scroll.on
 	}
 	return false
 }
 
-// gutterWidth is the gutter's width with its space, or 0 when it doesn't show.
+// gutterWidth is the gutter's width with its space, or 0 when it doesn't
+// show. It is sized for the most lines a tab holds (its history and its
+// screen), so it doesn't change width as you scroll.
 func (m *Model) gutterWidth() int {
 	if !m.gutterShown() {
 		return 0
 	}
 	tabW, tabH := m.tabArea()
-	largest := tabH
-	if m.offLive() {
-		largest += max(m.scroll.hist, 0)
-	}
-	w := max(len(strconv.Itoa(largest)), gutterMinDigits) + 1
+	w := max(len(strconv.Itoa(max(m.set.Scrollback, 0)+tabH)), gutterMinDigits) + 1
 	if tabW-w < gutterMinTab {
 		return 0
 	}
 	return w
 }
 
-// offLive reports whether the view is scrolled back or in copy mode.
-func (m *Model) offLive() bool { return m.copy != nil || m.scroll.back > 0 }
+// shrink is the columns the gutter takes from the program's width: all of
+// it with "always", none otherwise.
+func (m *Model) shrink() int {
+	if m.set.LineNumbers != "always" {
+		return 0
+	}
+	return m.gutterWidth()
+}
 
-// syncGutter shows or hides the gutter, and tells the server the tab's new
-// width when, and only when, the gutter's width changed.
+// syncGutter takes the gutter's width for drawing, and tells the server
+// the tab's new width when, and only when, the columns the gutter takes
+// from the program changed.
 func (m *Model) syncGutter() {
-	if w := m.gutterWidth(); w != m.gutter {
-		m.gutter = w
+	m.gutter = m.gutterWidth()
+	if m.shrink() != m.sentShrink {
 		m.sendShow()
 	}
 }
 
 // gutterRows draws the gutter for tabH rows: the cursor's row shows its
-// line number, every other row its distance from the cursor. Off the live
-// screen line numbers count from the oldest line of history; on it, from
-// the top of the screen.
+// line number counted from the oldest line the tab holds, every other row
+// its distance from the cursor.
 func (m *Model) gutterRows(tabH int) string {
-	cursor := 0
+	cursor := m.screenTop()
 	if s := m.screens[m.focused]; s != nil {
-		cursor = s.cursor.Y
+		cursor += s.cursor.Y
 	}
 	if m.copy != nil {
 		cursor = m.copy.cur.row
 	}
-	first := 0
-	if m.offLive() {
-		first = max(m.scroll.hist, 0)
-	}
+	oldest, top := m.oldest(), m.viewTop()
 	distance := lipgloss.NewStyle().Foreground(m.theme.Muted)
 	current := lipgloss.NewStyle().Foreground(m.theme.Accent)
 	rows := make([]string, tabH)
 	for y := range rows {
-		rel := y - m.scroll.back
-		n, style := rel-cursor, distance
+		line := top + y
+		n, style := line-cursor, distance
 		if n < 0 {
 			n = -n
 		}
 		if n == 0 {
-			n, style = first+rel+1, current
+			n, style = line-oldest+1, current
 		}
 		rows[y] = style.Render(fmt.Sprintf("%*d ", m.gutter-1, n))
 	}

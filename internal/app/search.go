@@ -19,47 +19,49 @@ type findJob struct {
 	id    string
 	query string
 	back  bool
-	// next is the history row the next page ends before (looking back) or
-	// starts at (looking forward).
+	// next is the line the next page ends before (looking back) or starts
+	// at (looking forward).
 	next int
 }
 
 // search looks for query from the cursor, back or forward, and moves the
-// cursor to the first match.
+// cursor to the first match, which may be on the cursor's own row.
 func (m *Model) search(query string, back bool) {
 	c := m.copy
 	m.find = nil
-	if m.scroll.hist < 0 {
-		m.scroll.afterHist = append(m.scroll.afterHist, func() {
-			if m.copy == c {
-				m.search(query, back)
-			}
-		})
-		return
-	}
-	hist, row := m.scroll.hist, c.cur.row
+	row, col := c.cur.row, c.cur.col
 	if back {
-		for r := min(row, len(c.snapText)) - 1; r >= 0; r-- {
-			if col, ok := match(c.snapText[r].Text, query, true); ok {
-				m.jump(pos{r, col})
+		if at, ok := match(m.rowText(row).Text, query, func(at int) bool { return at < col }, true); ok {
+			m.jump(pos{row, at})
+			return
+		}
+		for r := min(row-1, m.lastRow()); r >= c.base; r-- {
+			if at, ok := match(m.rowText(r).Text, query, anyCol, true); ok {
+				m.jump(pos{r, at})
 				return
 			}
 		}
-		m.findPage(&findJob{query: query, back: true, next: hist + min(row, 0)})
+		m.findPage(&findJob{query: query, back: true, next: min(row, c.base)})
 		return
 	}
-	if row < -1 {
-		m.findPage(&findJob{query: query, next: hist + row + 1})
+	if at, ok := match(m.rowText(row).Text, query, func(at int) bool { return at > col }, false); ok {
+		m.jump(pos{row, at})
 		return
 	}
-	m.findOnScreen(query, max(row+1, 0))
+	if row+1 < c.base {
+		m.findPage(&findJob{query: query, next: row + 1})
+		return
+	}
+	m.findOnScreen(query, row+1)
 }
 
-// findOnScreen looks forward through the frozen screen from row.
+func anyCol(int) bool { return true }
+
+// findOnScreen looks forward through the frozen screen from line row.
 func (m *Model) findOnScreen(query string, row int) {
-	for r := row; r < len(m.copy.snapText); r++ {
-		if col, ok := match(m.copy.snapText[r].Text, query, false); ok {
-			m.jump(pos{r, col})
+	for r := max(row, m.copy.base); r <= m.lastRow(); r++ {
+		if at, ok := match(m.rowText(r).Text, query, anyCol, false); ok {
+			m.jump(pos{r, at})
 			return
 		}
 	}
@@ -70,15 +72,16 @@ func (m *Model) findOnScreen(query string, row int) {
 func (m *Model) findPage(job *findJob) {
 	_, tabH := m.tabArea()
 	page := 2 * tabH
-	from, to := job.next, min(job.next+page, m.scroll.hist)
+	base := m.copy.base
+	from, to := job.next, min(job.next+page, base)
 	if job.back {
-		if job.next <= 0 {
+		if job.next <= m.oldest() {
 			m.notice = "No match for " + job.query
 			return
 		}
-		from, to = max(job.next-page, 0), job.next
-	} else if from >= m.scroll.hist {
-		m.findOnScreen(job.query, 0)
+		from, to = max(job.next-page, m.oldest()), job.next
+	} else if from >= base {
+		m.findOnScreen(job.query, base)
 		return
 	}
 	m.reqSeq++
@@ -97,16 +100,16 @@ func (m *Model) searchReply(msg protocol.Message) {
 	rows := msg.PlainLines
 	if job.back {
 		for i := len(rows) - 1; i >= 0; i-- {
-			if col, ok := match(rows[i].Text, job.query, true); ok {
-				m.jump(pos{msg.From + i - m.scroll.hist, col})
+			if at, ok := match(rows[i].Text, job.query, anyCol, true); ok {
+				m.jump(pos{msg.From + i, at})
 				return
 			}
 		}
 		job.next = msg.From
 	} else {
 		for i, row := range rows {
-			if col, ok := match(row.Text, job.query, false); ok {
-				m.jump(pos{msg.From + i - m.scroll.hist, col})
+			if at, ok := match(row.Text, job.query, anyCol, false); ok {
+				m.jump(pos{msg.From + i, at})
 				return
 			}
 		}
@@ -119,23 +122,34 @@ func (m *Model) searchReply(msg protocol.Message) {
 func (m *Model) jump(p pos) {
 	_, tabH := m.tabArea()
 	m.copy.cur = p
-	m.scroll.back = max(min(tabH/2-p.row, m.scroll.hist), 0)
+	m.scroll.top = p.row - tabH/2
 	m.showCursor()
 	m.fetch()
 }
 
-// match finds query in text, the last match when looking back, and gives
-// its column. A query without capitals ignores case.
-func match(text, query string, last bool) (col int, ok bool) {
+// match finds query in text at a column ok accepts, the last such when
+// looking back, and gives its column. A query without capitals ignores case.
+func match(text, query string, ok func(col int) bool, last bool) (col int, found bool) {
 	if !strings.ContainsFunc(query, unicode.IsUpper) {
 		text, query = strings.ToLower(text), strings.ToLower(query)
 	}
-	i := strings.Index(text, query)
-	if last {
-		i = strings.LastIndex(text, query)
-	}
-	if i < 0 {
+	if query == "" {
 		return 0, false
 	}
-	return ansi.StringWidth(text[:i]), true
+	found = false
+	for i := 0; i <= len(text)-len(query); {
+		j := strings.Index(text[i:], query)
+		if j < 0 {
+			break
+		}
+		at := ansi.StringWidth(text[:i+j])
+		if ok(at) {
+			col, found = at, true
+			if !last {
+				return col, true
+			}
+		}
+		i += j + 1
+	}
+	return col, found
 }

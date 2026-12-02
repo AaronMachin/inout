@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/AaronMachin/inout/internal/protocol"
 	"github.com/AaronMachin/inout/internal/settings"
@@ -126,8 +127,9 @@ func TestCopyModeMoves(t *testing.T) {
 	at := func(keys []string, row, col int) {
 		t.Helper()
 		h.copyKeys(keys...)
-		if c := h.m.copy.cur; c.row != row || c.col != col {
-			t.Fatalf("after %v: row %d col %d, want %d %d", keys, c.row, c.col, row, col)
+		// Rows here count from the screen's first row (line 41).
+		if c := h.m.copy.cur; c.row-41 != row || c.col != col {
+			t.Fatalf("after %v: row %d col %d, want %d %d", keys, c.row-41, c.col, row, col)
 		}
 	}
 	at([]string{"3", "w"}, 0, 8)
@@ -192,9 +194,8 @@ func TestSearchFindsALine500RowsBack(t *testing.T) {
 	rows[20].Text = "an older needle"
 	h := copyHarness(t, testSettings(t), rows, protocol.Cursor{Y: 8})
 	h.copyKeys("/", "n", "e", "e", "d", "l", "e", "enter")
-	hist := len(rows) - testTabH
-	if c := h.m.copy.cur; hist+c.row != 60 || c.col != 4 {
-		t.Fatalf("cursor row %d col %d, want row %d col 4", hist+c.row, c.col, 60-hist)
+	if c := h.m.copy.cur; c.row != 60 || c.col != 4 {
+		t.Fatalf("cursor line %d col %d, want line 60 col 4", c.row, c.col)
 	}
 	if !strings.Contains(h.plain(), "the needle here") {
 		t.Fatalf("the match isn't shown:\n%s", h.plain())
@@ -203,12 +204,12 @@ func TestSearchFindsALine500RowsBack(t *testing.T) {
 		t.Fatalf("holds %d rows after searching", n)
 	}
 	h.copyKeys("n")
-	if c := h.m.copy.cur; hist+c.row != 20 || c.col != 9 {
-		t.Fatalf("n: row %d col %d", hist+c.row, c.col)
+	if c := h.m.copy.cur; c.row != 20 || c.col != 9 {
+		t.Fatalf("n: line %d col %d", c.row, c.col)
 	}
 	h.copyKeys("N")
-	if c := h.m.copy.cur; hist+c.row != 60 {
-		t.Fatalf("N: row %d", hist+c.row)
+	if c := h.m.copy.cur; c.row != 60 {
+		t.Fatalf("N: line %d", c.row)
 	}
 	h.copyKeys("y", "y")
 	h.wantCopied("the needle here")
@@ -272,5 +273,103 @@ func TestPasteInCopyModeIsDropped(t *testing.T) {
 	h.srv.none(t, protocol.TypePaste)
 	if h.m.mode != modeCopy {
 		t.Fatal("a paste left copy mode")
+	}
+}
+
+func TestCopyModeStartsWhereTheViewIs(t *testing.T) {
+	for _, keys := range [][]string{{"ctrl+x"}, {"ctrl+space", "["}} {
+		h := start(t, testSettings(t), 120, 10, threeTabs)
+		h.fill(numbered(50), protocol.Cursor{Y: 8})
+		for range 4 {
+			h.update(wheel(true, 40, 3))
+			h.pump()
+		}
+		h.copyKeys(keys...)
+		if h.m.mode != modeCopy || h.textAt(0) != "line 30" {
+			t.Fatalf("%v: copy mode on %q, want the scrolled view kept\n%s", keys, h.textAt(0), h.plain())
+		}
+		// The cursor sits on the view's last row, so V y takes a row you could see.
+		h.copyKeys("V", "y")
+		h.wantCopied("line 38")
+	}
+}
+
+func TestStreamingWhileInCopyModeCopiesWhatYouSelected(t *testing.T) {
+	h := copyHarness(t, testSettings(t), numbered(50), protocol.Cursor{Y: 8})
+	h.copyKeys("1", "0", "k", "V")
+	h.stream("a", "b", "c", "d", "e")
+	h.copyKeys("j", "j")
+	h.stream("f", "g", "h", "i", "j", "k", "l", "m", "n", "o")
+	// 10k from line 50 put line 40 at the top; output since hasn't moved it.
+	if got := h.textAt(0); got != "line 40" {
+		t.Fatalf("copy mode's view moved to %q", got)
+	}
+	h.copyKeys("y")
+	h.wantCopied("line 40\nline 41\nline 42")
+}
+
+func TestCopyWithAFullHistory(t *testing.T) {
+	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h.keep = 100
+	h.fill(numbered(109), protocol.Cursor{Y: 8})
+	for i := range 300 {
+		h.stream(fmt.Sprintf("line %d", 110+i))
+	}
+	if h.dropped != 300 {
+		t.Fatalf("dropped %d", h.dropped)
+	}
+	h.copyKeys("ctrl+x", "5", "0", "k")
+	// Lines go on dropping off the top while you select.
+	h.stream("more 1", "more 2", "more 3")
+	h.copyKeys("V", "k", "y")
+	h.wantCopied("line 358\nline 359")
+	h.copyKeys("ctrl+x", "g", "g")
+	if c := h.m.copy.cur; c.row != h.dropped {
+		t.Fatalf("gg went to line %d, the oldest held is %d", c.row, h.dropped)
+	}
+	if got := h.gutterAt(0); got != "1" {
+		t.Fatalf("the oldest line held is numbered %q", got)
+	}
+}
+
+func TestWideCharacterSelections(t *testing.T) {
+	cases := []struct {
+		row  string
+		keys []string
+		want string
+	}{
+		{"a中bc", []string{"l", "v", "y"}, "中"},                  // v on the first half
+		{"a中bc", []string{"l", "l", "v", "y"}, "中"},             // v on the second half
+		{"a中bc", []string{"v", "l", "y"}, "a中"},                 // ends on the first half
+		{"中ab", []string{"v", "y"}, "中"},                        // at the start of the row
+		{"ab😀", []string{"$", "v", "y"}, "😀"},                   // in the last columns
+		{"x😀y\nz😀w", []string{"l", "ctrl+v", "j", "y"}, "😀\n😀"}, // a block
+	}
+	for _, c := range cases {
+		h := copyHarness(t, testSettings(t), screenRows(strings.Split(c.row, "\n")...), protocol.Cursor{})
+		h.copyKeys(c.keys[:len(c.keys)-1]...)
+		row := ansi.Strip(h.tabRow(0))
+		if w := ansi.StringWidth(row); w > testTabW {
+			t.Errorf("%q %v: the row is %d wide", c.row, c.keys, w)
+		}
+		if !strings.Contains(row, strings.Split(c.row, "\n")[0]) {
+			t.Errorf("%q %v: the row drew as %q", c.row, c.keys, row)
+		}
+		h.copyKeys(c.keys[len(c.keys)-1])
+		if !slices.Equal(h.copied, []string{c.want}) {
+			t.Errorf("%q %v copied %q, want %q", c.row, c.keys, h.copied, c.want)
+		}
+	}
+}
+
+func TestSearchFindsAMatchOnTheCursorsRow(t *testing.T) {
+	h := copyHarness(t, testSettings(t), screenRows("one cat two cat"), protocol.Cursor{X: 12})
+	h.copyKeys("/", "c", "a", "t", "enter")
+	if c := h.m.copy.cur; c.row != 41 || c.col != 4 {
+		t.Fatalf("/cat from col 12: %+v", c)
+	}
+	h.copyKeys("N")
+	if c := h.m.copy.cur; c.col != 12 {
+		t.Fatalf("N: %+v", c)
 	}
 }
