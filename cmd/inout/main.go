@@ -1,0 +1,61 @@
+// Command inout is the InOut terminal: its app, server and per-tab holders.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/AaronMachin/inout/internal/holder"
+	"github.com/AaronMachin/inout/internal/paths"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: inout hold --id <id> --cols N --rows N --cwd <dir> -- <program...>")
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "hold":
+		err = hold(os.Args[2:])
+	default:
+		err = fmt.Errorf("unknown command %q", os.Args[1])
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "inout:", err)
+		os.Exit(1)
+	}
+}
+
+// hold runs one tab's holder. It detaches from whatever started it so the tab
+// outlives the server.
+func hold(args []string) error {
+	fs := flag.NewFlagSet("hold", flag.ContinueOnError)
+	id := fs.String("id", "", "tab id")
+	cols := fs.Int("cols", 80, "columns")
+	rows := fs.Int("rows", 24, "rows")
+	cwd := fs.String("cwd", "", "working folder")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *id == "" || fs.NArg() == 0 {
+		return fmt.Errorf("hold needs --id and a program after --")
+	}
+	syscall.Setsid() // fails harmlessly if already a session leader
+	// Catch SIGHUP rather than ignore it: an ignored signal stays ignored in the
+	// program after exec, and Close relies on SIGHUP reaching it.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
+	socket := paths.HolderSocket(*id)
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		return err
+	}
+	return holder.Run(holder.Options{
+		ID: *id, Argv: fs.Args(), Cwd: *cwd, Env: os.Environ(),
+		Cols: *cols, Rows: *rows,
+		Socket: socket, ExitFile: paths.HolderExit(*id),
+	})
+}

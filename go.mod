@@ -2,7 +2,11 @@ module github.com/AaronMachin/inout
 
 go 1.26.0
 
-require github.com/charmbracelet/ultraviolet v0.0.0-20261008173134-6b8d4baf91b4
+require (
+	github.com/charmbracelet/ultraviolet v0.0.0-20261008173134-6b8d4baf91b4
+	github.com/creack/pty v1.1.24
+	golang.org/x/sys v0.47.0
+)
 
 require (
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
@@ -19,5 +23,4 @@ require (
 	github.com/xo/terminfo v1.0.0 // indirect
 	golang.org/x/exp v0.0.0-20231006140011-7918f672742d // indirect
 	golang.org/x/sync v0.22.0 // indirect
-	golang.org/x/sys v0.47.0 // indirect
 )
