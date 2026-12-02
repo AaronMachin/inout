@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/AaronMachin/inout/internal/paths"
 	"github.com/AaronMachin/inout/internal/protocol"
@@ -29,6 +31,13 @@ const (
 // ends (a restart). A restart leaves every holder running for the next
 // server; a shutdown closes every tab first.
 func Run(ctx context.Context, socket string, s settings.Settings, version string) error {
+	// Held until this server has let go of its tabs and saved them, so a
+	// successor started by a restart reads what this one saved.
+	unlock, err := lockServer(ctx, socket)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	ln, err := listen(socket)
 	if err != nil {
 		return err
@@ -66,6 +75,48 @@ func Run(ctx context.Context, socket string, s settings.Settings, version string
 	<-restored
 	srv.close()
 	return nil
+}
+
+// lockWait is how long a starting server waits for the lock: the time an
+// old server may take to detach its tabs and save them.
+var lockWait = 5 * time.Second
+
+// lockServer takes the exclusive lock on a file next to socket, which a
+// server holds for its whole life, so only one server runs. It waits up to
+// lockWait for a server that is stopping or still starting, and gives up at
+// once when the socket answers. The lock goes when
+// the process does, however it ends.
+func lockServer(ctx context.Context, socket string) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(socket+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(lockWait)
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, err
+		}
+		// A server that is stopping has already closed its socket, so one
+		// that answers is running for good: no point waiting for it.
+		if answers(socket) || time.Now().After(deadline) {
+			f.Close()
+			return nil, fmt.Errorf("another server is already running (%s is locked)", f.Name())
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // listen listens on socket, first removing one that nothing answers on (left

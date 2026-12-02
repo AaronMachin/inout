@@ -7,8 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
+	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/AaronMachin/inout/internal/paths"
@@ -58,13 +61,15 @@ func Connect(ctx context.Context) (*Conn, error) {
 			return nil, err
 		}
 	}
-	if c.build == version.Version {
+	if c.build == version.Version || !canReplace(ctx, c.build) {
 		go c.read()
 		return c, nil
 	}
-	// A server from another build. Swap it, once.
-	if err := c.restartAndWait(); err != nil {
-		c.Close()
+	// A server from another build, and the binary we'd start in its place is
+	// this build. Swap it, once.
+	err = c.restartAndWait()
+	c.Close()
+	if err != nil {
 		return nil, err
 	}
 	c, err = startAndDial(ctx)
@@ -78,6 +83,29 @@ func Connect(ctx context.Context) (*Conn, error) {
 	}
 	go c.read()
 	return c, nil
+}
+
+// canReplace reports whether the binary that would start a new server is
+// this app's own build. If not (an old window left running after an
+// install), replacing the server would start the newer build again, so the
+// app uses the server it found; the wire version check still guards
+// compatibility.
+func canReplace(ctx context.Context, serverBuild string) bool {
+	bin, err := serverBinary()
+	if err != nil {
+		log.Printf("client: server is build %q, this is %q; not replacing it: %v", serverBuild, version.Version, err)
+		return false
+	}
+	out, err := exec.CommandContext(ctx, bin, "version").Output()
+	if err != nil {
+		log.Printf("client: server is build %q, this is %q; not replacing it: %s version: %v", serverBuild, version.Version, bin, err)
+		return false
+	}
+	if got := strings.TrimSpace(string(out)); got != version.Version {
+		log.Printf("client: server is build %q, this is %q, and %s is build %q; using the running server", serverBuild, version.Version, bin, got)
+		return false
+	}
+	return true
 }
 
 // Restart asks a running server to restart (every tab's program keeps

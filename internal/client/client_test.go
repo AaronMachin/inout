@@ -198,7 +198,51 @@ func sleepPid(n string) int {
 	return pid
 }
 
-func TestConnectSwapsAnOldServerWithoutTouchingTabs(t *testing.T) {
+// startServerBy starts `bin server` by hand, as a window of that build would,
+// and returns a connection to it.
+func startServerBy(t *testing.T, bin string) *Conn {
+	t.Helper()
+	t.Setenv("INOUT_BIN", bin)
+	srv := exec.Command(bin, "server")
+	srv.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go srv.Wait()
+	c, err := dialHello(ctx(t))
+	for i := 0; err != nil && i < 100; i++ {
+		time.Sleep(50 * time.Millisecond)
+		c, err = dialHello(ctx(t))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// openSleepTab opens a tab running sleep n and returns the sleep's pid.
+func openSleepTab(t *testing.T, c *Conn, n string) int {
+	t.Helper()
+	c.Send(protocol.Message{Type: protocol.TypeNew, Kind: "command", Argv: []string{"sleep", n}, Cwd: os.TempDir()})
+	for i := 0; i < 100; i++ {
+		time.Sleep(10 * time.Millisecond)
+		if pid := sleepPid(n); pid != 0 {
+			return pid
+		}
+	}
+	t.Fatal("the tab's sleep never started")
+	return 0
+}
+
+func setBuild(t *testing.T, v string) {
+	was := version.Version
+	version.Version = v
+	t.Cleanup(func() { version.Version = was })
+}
+
+// swapKeepsTab opens a tab on an old server, waits settle, then connects as
+// the new build: the tab must be there, with the same program running.
+func swapKeepsTab(t *testing.T, settle time.Duration) {
 	setup(t)
 	oldBin, err := build(binDir, "old")
 	if err != nil {
@@ -208,41 +252,16 @@ func TestConnectSwapsAnOldServerWithoutTouchingTabs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An old server, started by hand, with a tab running sleep.
-	t.Setenv("INOUT_BIN", oldBin)
-	srv := exec.Command(oldBin, "server")
-	srv.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	go srv.Wait()
-	old, err := dialHello(ctx(t))
-	for i := 0; err != nil && i < 100; i++ {
-		time.Sleep(50 * time.Millisecond)
-		old, err = dialHello(ctx(t))
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := startServerBy(t, oldBin)
 	if old.build != "old" {
 		t.Fatalf("server build %q, want old", old.build)
 	}
-	old.Send(protocol.Message{Type: protocol.TypeNew, Kind: "command", Argv: []string{"sleep", "3071"}, Cwd: os.TempDir()})
-	var before int
-	for i := 0; i < 100 && before == 0; i++ {
-		time.Sleep(50 * time.Millisecond)
-		before = sleepPid("3071")
-	}
-	if before == 0 {
-		t.Fatal("the tab's sleep never started")
-	}
+	before := openSleepTab(t, old, "3071")
 	old.Close()
+	time.Sleep(settle)
 
-	// This app is the new build.
 	t.Setenv("INOUT_BIN", newBin)
-	was := version.Version
-	version.Version = "new"
-	defer func() { version.Version = was }()
+	setBuild(t, "new")
 	c, err := Connect(ctx(t))
 	if err != nil {
 		t.Fatal(err)
@@ -255,7 +274,6 @@ func TestConnectSwapsAnOldServerWithoutTouchingTabs(t *testing.T) {
 	if after := sleepPid("3071"); after != before {
 		t.Errorf("the tab's program had pid %d, now %d", before, after)
 	}
-	// And the server now answering is the new one.
 	again, err := dialHello(ctx(t))
 	if err != nil {
 		t.Fatal(err)
@@ -263,6 +281,51 @@ func TestConnectSwapsAnOldServerWithoutTouchingTabs(t *testing.T) {
 	defer again.Close()
 	if again.build != "new" {
 		t.Errorf("server build %q, want new", again.build)
+	}
+}
+
+func TestConnectSwapsAnOldServerWithoutTouchingTabs(t *testing.T) {
+	swapKeepsTab(t, 500*time.Millisecond)
+}
+
+// The swap comes straight after the tab opens, before anything has had time
+// to save it by itself.
+func TestSwapRightAfterANewTabKeepsIt(t *testing.T) { swapKeepsTab(t, 0) }
+
+func TestOlderAppUsesTheNewerServer(t *testing.T) {
+	setup(t)
+	newBin, err := build(binDir, "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := startServerBy(t, newBin) // INOUT_BIN is now the newly installed binary
+	pid := openSleepTab(t, srv, "3072")
+	srv.Close()
+
+	setBuild(t, "old") // this window is still the old build
+	c, err := Connect(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.build != "new" {
+		t.Errorf("connected to build %q, want the running server, new", c.build)
+	}
+	next(t, c, protocol.TypeTabs)
+	if after := sleepPid("3072"); after != pid {
+		t.Errorf("the tab's program had pid %d, now %d", pid, after)
+	}
+}
+
+func TestConnectWithACancelledContextStartsNothing(t *testing.T) {
+	setup(t)
+	c, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Connect(c); err == nil {
+		t.Fatal("Connect succeeded with a cancelled context")
+	}
+	if _, err := os.Stat(paths.ServerLog()); err == nil {
+		t.Error("a server was started")
 	}
 }
 

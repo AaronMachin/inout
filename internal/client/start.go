@@ -15,6 +15,9 @@ import (
 // startAndDial starts a server, unless one answers by the time it looks,
 // and connects to it, retrying for startWait while it comes up.
 func startAndDial(ctx context.Context) (*Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Another app may have started one since we last tried.
 	c, err := dialHello(ctx)
 	if err == nil || !isNoServer(err) {
@@ -40,21 +43,24 @@ func startAndDial(ctx context.Context) (*Conn, error) {
 	}
 }
 
+// serverBinary is the binary a new server is started from: INOUT_BIN when set
+// (the tests', and how a build is chosen), otherwise this executable.
+func serverBinary() (string, error) {
+	if bin := os.Getenv("INOUT_BIN"); bin != "" {
+		return bin, nil
+	}
+	return os.Executable()
+}
+
 // startServer runs `inout server` detached: its own session, stdin
 // /dev/null, output appended to the server log. A stale socket file is left
 // for the server, which removes it when nothing answers on it. If another app
 // starts a server at the same moment, whichever second one finds the
 // socket answering exits at once.
-//
-// The binary is INOUT_BIN when set (the tests', and how a build is chosen),
-// otherwise this executable.
 func startServer() error {
-	bin := os.Getenv("INOUT_BIN")
-	if bin == "" {
-		var err error
-		if bin, err = os.Executable(); err != nil {
-			return err
-		}
+	bin, err := serverBinary()
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(paths.ServerLog()), 0o700); err != nil {
 		return err

@@ -535,6 +535,7 @@ func TestRestartDuringStartKeepsEveryRecord(t *testing.T) {
 
 func TestSecondServerRefusedWhileFirstAnswers(t *testing.T) {
 	dir := setup(t)
+	t.Cleanup(shortLockWait(200 * time.Millisecond)) // set before any server runs, restored after they stop
 	runServer(t, dir)
 	dial(t)
 	err := Run(context.Background(), paths.Socket(), testSettings, "test")
@@ -542,6 +543,78 @@ func TestSecondServerRefusedWhileFirstAnswers(t *testing.T) {
 		t.Fatal("a second server ran on a socket the first one answers on")
 	}
 	// The first is still there.
+	c := dial(t)
+	c.hello()
+}
+
+func shortLockWait(d time.Duration) (restore func()) {
+	was := lockWait
+	lockWait = d
+	return func() { lockWait = was }
+}
+
+// Two servers started at the same moment, as two windows opening together
+// would: exactly one may run, and it must be the one answering the socket.
+func TestTwoServersStartedTogetherOneRuns(t *testing.T) {
+	t.Cleanup(shortLockWait(300 * time.Millisecond))
+	for round := 0; round < 10; round++ {
+		dir := setup(t)
+		results := make(chan error, 2)
+		start := make(chan struct{})
+		for range 2 {
+			go func() {
+				<-start
+				results <- Run(context.Background(), paths.Socket(), testSettings, "test")
+			}()
+		}
+		close(start)
+		// The loser returns an error once the lock wait is up.
+		if err := <-results; err == nil {
+			t.Fatalf("round %d: a server stopped without an error while two were starting", round)
+		}
+		c := dial(t)
+		c.hello()
+		select {
+		case err := <-results:
+			t.Fatalf("round %d: the second server returned too (%v)", round, err)
+		default:
+		}
+		c.send(protocol.Message{Type: protocol.TypeRestart})
+		if err := <-results; err != nil {
+			t.Fatalf("round %d: the winner: %v", round, err)
+		}
+		killHolders(dir)
+	}
+}
+
+// Server A has the lock but isn't listening yet (the moment two servers used
+// to collide in). Server B must not listen, delete A's socket or restore tabs.
+func TestServerWaitsForTheLockAndThenGivesUp(t *testing.T) {
+	setup(t)
+	t.Cleanup(shortLockWait(200 * time.Millisecond))
+	unlock, err := lockServer(context.Background(), paths.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := Run(context.Background(), paths.Socket(), testSettings, "test"); err == nil {
+		t.Fatal("a server ran while another held the lock")
+	}
+	if exists(paths.Socket()) {
+		t.Error("the refused server made a socket")
+	}
+}
+
+// A server that starts while the old one is still stopping waits for it.
+func TestServerStartingDuringAStopWaits(t *testing.T) {
+	dir := setup(t)
+	t.Cleanup(shortLockWait(3 * time.Second))
+	unlock, err := lockServer(context.Background(), paths.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, unlock)
+	runServer(t, dir)
 	c := dial(t)
 	c.hello()
 }
