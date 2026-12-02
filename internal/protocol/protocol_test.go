@@ -47,13 +47,29 @@ func TestRoundTripEveryType(t *testing.T) {
 		{Type: TypeScreen, Tab: "a", Rows: 24, Lines: map[int]string{0: "\x1b[1mhi\x1b[m", 5: "x"}, Full: true,
 			Cursor: &Cursor{X: 2, Y: 3, Hidden: true}, WantsWheel: true},
 		{Type: TypeHistory, ID: "h1", Total: 100, Lines: map[int]string{10: "a", 11: "b"}},
-		{Type: TypeHistory, ID: "h2", Total: 100, PlainText: "a\nb"},
+		{Type: TypeHistory, ID: "h2", Total: 100, From: 7, PlainLines: []PlainLine{{Text: "a", Wrapped: true}, {Text: "b"}, {Text: ""}}},
+		{Type: TypeScreen, Tab: "a", Rows: 2, Lines: map[int]string{0: "", 1: "x"}},
 		{Type: TypeError, ID: "h1", Text: "no such tab"},
 	}
 	for _, m := range msgs {
 		if got := roundTrip(t, m); !reflect.DeepEqual(got, m) {
 			t.Errorf("%s: got %+v want %+v", m.Type, got, m)
 		}
+	}
+}
+
+func TestEmptyShow(t *testing.T) {
+	got := roundTrip(t, Message{Type: TypeShow, Shown: []ShownTab{}})
+	if got.Type != TypeShow || len(got.Shown) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestSendRefusesOverlongLine(t *testing.T) {
+	var buf bytes.Buffer
+	err := NewEncoder(&buf).Send(Message{Type: TypePaste, Text: strings.Repeat("x", MaxLine)})
+	if err != ErrTooLong || buf.Len() != 0 {
+		t.Fatalf("err %v, wrote %d bytes", err, buf.Len())
 	}
 }
 

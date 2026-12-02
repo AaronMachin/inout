@@ -5,6 +5,7 @@ package protocol
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"sync"
 
@@ -16,6 +17,9 @@ const Version = 1
 
 // MaxLine is the longest line a Decoder accepts.
 const MaxLine = 16 << 20
+
+// ErrTooLong is returned by Send for a message a Decoder would refuse.
+var ErrTooLong = errors.New("protocol: message longer than MaxLine")
 
 // Message types, client to server.
 const (
@@ -95,9 +99,18 @@ type Message struct {
 	Cursor     *Cursor        `json:"cursor,omitempty"`
 	WantsWheel bool           `json:"wantsWheel,omitempty"`
 
-	// history reply: total lines held, and the unstyled text when asked for.
-	Total     int    `json:"total,omitempty"`
-	PlainText string `json:"plainText,omitempty"`
+	// history reply: total lines held, and the unstyled rows when asked for.
+	// From (above) is where the reply actually starts, which differs from the
+	// request when it was clamped.
+	Total      int         `json:"total,omitempty"`
+	PlainLines []PlainLine `json:"plainLines,omitempty"`
+}
+
+// PlainLine is one unstyled history row. Wrapped means the row continues on
+// the next one (a soft wrap), so copying joins them.
+type PlainLine struct {
+	Text    string `json:"text"`
+	Wrapped bool   `json:"wrapped,omitempty"`
 }
 
 // ShownTab is one tab a client displays and the size it displays it at.
@@ -156,6 +169,9 @@ func (e *Encoder) Send(m Message) error {
 	b, err := json.Marshal(m)
 	if err != nil {
 		return err
+	}
+	if len(b) >= MaxLine {
+		return ErrTooLong
 	}
 	b = append(b, '\n')
 	e.mu.Lock()
