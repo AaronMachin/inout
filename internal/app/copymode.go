@@ -85,8 +85,9 @@ func (m *Model) leaveCopy() {
 }
 
 // firstRow and lastRow are the lines the cursor can reach: the oldest line
-// the tab still holds, and the frozen screen's last row.
-func (m *Model) firstRow() int { return m.oldest() }
+// the tab still holds (or the frozen screen's first row, see floor), and the
+// frozen screen's last row.
+func (m *Model) firstRow() int { return m.floor() }
 func (m *Model) lastRow() int  { return m.copy.base + len(m.copy.snapshot) - 1 }
 
 // keepInView moves the cursor into the view after the view moved.
@@ -107,7 +108,7 @@ func (m *Model) showCursor() {
 	} else if c.cur.row >= top+tabH {
 		top = c.cur.row - tabH + 1
 	}
-	m.scroll.top = max(min(top, c.base), m.oldest())
+	m.scroll.top = max(min(top, c.base), m.floor())
 	room := max(tabW-m.gutterWidth(), 1)
 	if c.cur.col < c.pan {
 		c.pan = c.cur.col

@@ -308,6 +308,41 @@ func TestStreamingWhileInCopyModeCopiesWhatYouSelected(t *testing.T) {
 	h.wantCopied("line 40\nline 41\nline 42")
 }
 
+// clearHistory is the program clearing the scrollback (CSI 3 J): every
+// history line is dropped and only the screen is held.
+func (h *harness) clearHistory() {
+	h.t.Helper()
+	hist := len(h.rows) - testTabH
+	h.dropped += hist
+	h.fill(h.rows[hist:], protocol.Cursor{Y: testTabH - 1})
+}
+
+// The frozen screen is the window's own copy, so a program clearing its
+// scrollback underneath copy mode doesn't move it.
+func TestClearingTheScrollbackLeavesCopyModeStill(t *testing.T) {
+	h := copyHarness(t, testSettings(t), numbered(50), protocol.Cursor{Y: 8})
+	before := make([]string, testTabH)
+	for y := range before {
+		before[y] = h.textAt(y)
+	}
+	h.stream("line 51", "line 52", "line 53", "line 54", "line 55")
+	h.clearHistory()
+	h.pump()
+	for y, want := range before {
+		if got := h.textAt(y); got != want {
+			t.Fatalf("row %d shows %q after the clear, was %q\n%s", y, got, want, h.plain())
+		}
+	}
+	// The top of the frozen screen can still be reached, is numbered as the
+	// first line, and copies.
+	h.copyKeys("g", "g")
+	if got := h.gutterAt(0); got != "1" {
+		t.Fatalf("the frozen screen's first row is numbered %q, want 1", got)
+	}
+	h.copyKeys("V", "y")
+	h.wantCopied("line 42")
+}
+
 func TestCopyWithAFullHistory(t *testing.T) {
 	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.keep = 100

@@ -77,6 +77,18 @@ func (m *Model) oldest() int {
 	return 0
 }
 
+// floor is the highest the view and copy mode's cursor can go: the oldest
+// line the tab holds, or in copy mode the frozen screen's first row when
+// that is older. The window keeps the frozen rows itself, so a program that
+// clears its scrollback (CSI 3 J) drops lines the server no longer has but
+// copy mode still shows.
+func (m *Model) floor() int {
+	if m.copy != nil {
+		return min(m.oldest(), m.copy.base)
+	}
+	return m.oldest()
+}
+
 // viewTop is the line number at the top of the view.
 func (m *Model) viewTop() int {
 	if m.scroll.on {
@@ -121,7 +133,7 @@ func (m *Model) scrollBy(n int) {
 		*sb = newScrollback(m.termID())
 		sb.on, sb.top = true, m.screenTop()
 	}
-	sb.top = max(sb.top-n, s.dropped)
+	sb.top = max(sb.top-n, m.floor())
 	if m.copy != nil {
 		sb.top = min(sb.top, m.copy.base)
 		m.copy.keepInView(m)
@@ -140,11 +152,11 @@ func (m *Model) screenChanged() {
 	if !m.scroll.on {
 		return
 	}
-	oldest := m.oldest()
-	m.scroll.top = max(m.scroll.top, oldest)
+	floor := m.floor()
+	m.scroll.top = max(m.scroll.top, floor)
 	if m.copy != nil {
-		m.copy.cur.row = max(m.copy.cur.row, oldest)
-		m.copy.anchor.row = max(m.copy.anchor.row, oldest)
+		m.copy.cur.row = max(m.copy.cur.row, floor)
+		m.copy.anchor.row = max(m.copy.anchor.row, floor)
 	}
 	m.fetch()
 }

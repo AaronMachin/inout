@@ -80,8 +80,8 @@ func (m *Model) syncGutter() {
 }
 
 // gutterRows draws the gutter for tabH rows: the cursor's row shows its
-// line number counted from the oldest line the tab holds, every other row
-// its distance from the cursor.
+// line number counted from the oldest line the view can reach (see floor),
+// every other row its distance from the cursor.
 func (m *Model) gutterRows(tabH int) string {
 	cursor := m.screenTop()
 	if s := m.screens[m.termID()]; s != nil {
@@ -90,7 +90,7 @@ func (m *Model) gutterRows(tabH int) string {
 	if m.copy != nil {
 		cursor = m.copy.cur.row
 	}
-	return m.gutterLines(cursor, m.oldest(), m.viewTop(), m.gutter, tabH)
+	return m.gutterLines(cursor, m.floor(), m.viewTop(), m.gutter, tabH)
 }
 
 // liveGutterRows draws a gutter width wide for a terminal not in copy mode
