@@ -115,9 +115,9 @@ My calls, so A's notes and habits keep working on day one:
 | `list_tabs` | Every tab with its project, parent, state and how long since it last did anything |
 | `flag` | Lights this tab up purple with a short line (what `inout look` does) |
 | `offer_file` | Offers a file (and line) to A with view, edit, copy path, don't open |
-| `new_tab` | Opens a Claude, shell or command tab, under this one by default, in a folder, with a first prompt for Claude |
+| `new_tab` | Opens a Claude, shell or command tab in a folder, with a first prompt for Claude. Takes an optional `group`: a name Claude picks; InOut makes the group if it doesn't exist yet, or adds the tab to it if it does |
 | `goto_tab` | Switches A's window to a tab |
-| `rename_tab` | Renames this tab |
+| `update_tab` | Changes a tab's name, group or position (this tab, or one this session opened) |
 | `close_tab` | Closes a tab this session opened (never one it didn't) |
 | `read_tab` | The last lines of a tab's screen and scrollback as plain text |
 | `send_to_tab` | Types text into another tab (for example, runs the tests in a shell tab and reads the result back with `read_tab`) |
@@ -125,11 +125,12 @@ My calls, so A's notes and habits keep working on day one:
 
 The commands stay for the hooks and scripts. Which tabs `read_tab` and `send_to_tab` may touch is A's call (see Open Questions). Which Go MCP library to use is left to the builder.
 - **Claude keeps its own tabs tidy.** A asked (3 December) that agents organise themselves in InOut, in a way that feels natural and isn't hectic. The MCP server's instructions tell Claude how, so every session behaves the same without A setting it up:
-  - Tabs it opens for its own work (a shell to run tests, a helper Claude) go under its tab, so a piece of work and its helpers sit together and fold away together (parent and child tabs arrive in stage 3; until then they open next to it).
+  - Claude runs its own commands inside itself, as it does today. It opens a tab only for something that needs A, such as a command waiting for a password or a login, and then offers A the tab ("I've opened tab 7 for the login, want to go there?") rather than switching to it.
+  - It puts related tabs in a group it names (`new_tab` with `group`, or `update_tab` to move one in later). Using an existing group's name joins it, so several sessions on the same piece of work end up together.
   - It names its tab from what it's working on in a few words, and renames it only when the work changes, not every turn.
-  - It closes tabs it opened once their work is done and nothing in them needs A.
-  - It never moves, renames or closes a tab it didn't open, never rearranges what A arranged, and never switches A's window unless A asked to be taken somewhere.
-  - Project headings and colours come from InOut, not from Claude.
+  - It closes tabs it opened once they're done and nothing in them needs A.
+  - It never changes or closes a tab it didn't open, never rearranges what A arranged, and never switches A's window unless A asked to be taken somewhere.
+  - Project colours come from InOut, not from Claude.
 - **Running alongside the floatterm.** InOut reads the floatterm's saved tab sets (`~/.local/share/nvim/floatterm-tabs/`) and shows any session listed there as "open in the floatterm" rather than offering to reopen it, so two Claudes don't end up in one conversation. It isn't watertight: a session the floatterm opened since its last save slips through. While both tools run, both will rewrite a shared session's summary file, which is accepted until A switches over. Asks history (`~/.local/share/nvim/floatterm-asks.json`) is read once on first start. Saved tab sets aren't carried over.
 - **Same settings, new file.** `~/.config/inout/settings.json` with the floatterm's settings that still apply (marks, Asks' hours, Claude notes model, tab icons and so on) plus the view and edit commands.
 

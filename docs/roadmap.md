@@ -29,7 +29,7 @@ Plan: `docs/superpowers/plans/2026-12-02-stage-1-terminal.md`.
 - `inout hook` and Claude's state per tab (needs you, working, done). The notification when one starts waiting, and opening InOut on the tab that needs you.
 - `inout look`, `inout offer` (pop-up with view, edit, copy path, don't open) and Found. `inout tab new`, `inout goto`. Emoji per tab.
 - *(new)* `inout mcp`: an MCP server so Claude in a tab can see which tab it is, list tabs, flag itself, offer files, open and switch tabs, rename itself, read another tab's screen and type into it, and find its notes. Each tab's program already knows its tab from `INOUT_TAB_ID` from stage 1.
-- *(new)* Claude keeps its own tabs tidy, through what `inout mcp` tells it: tabs it opens for its work go next to (from stage 3, under) its own, it names its tab from its work and renames only when that changes, closes what it opened when done, and never touches tabs it didn't open or switches your window unasked.
+- *(new)* Claude keeps its own tabs tidy, through what `inout mcp` tells it. It runs its own commands inside itself and opens a tab only for something that needs you (a login, a password prompt), offering you the tab rather than switching. `new_tab` takes a group name (made if new, joined if it exists) and `update_tab` changes a tab's name, group or position. It names its tab from its work and renames only when that changes, closes what it opened when done, and never touches tabs it didn't open.
 - *(new)* Live Claude rows in the tab bar: how long it's been working, the last thing it did, and how full its context window is. (Where the context figure comes from needs checking first.)
 - *(new)* "Go to what needs me" (`Ctrl+Shift+g`, or the prefix then `g`): jumps to the tab that's been waiting longest. The strip shows how many are waiting.
 - *(new)* Toasts: a tab you're not on that asks something or finishes shows a small card in the top right for a few seconds, with a key to go there. Nothing dims.
@@ -40,7 +40,7 @@ Plan: `docs/superpowers/plans/2026-12-02-stage-1-terminal.md`.
 ## Stage 3: Finding your way around
 
 - Parent and child tabs, group headings and folding, the suggested parent from a `.superpowers/` folder. Marks.
-- *(new)* Tabs Claude opens through `inout mcp` go under the tab that opened them, so each piece of work folds away as one.
+- *(new)* Groups named by Claude (from `new_tab` and `update_tab`) show as headings in the tab bar and fold like any group. Until then a group shows as a label on its tabs.
 - The palette gains closed sessions (with search through transcripts) and decisions, plus decisions counts on tabs.
 - *(new)* Peek: the highlighted tab's last lines in the palette's right-hand side, and on hovering a tab in the bar.
 
