@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AaronMachin/inout/internal/store"
 	"github.com/AaronMachin/inout/internal/theme"
 )
 
@@ -104,12 +105,7 @@ func (c *Colours) saveLocked() {
 		err = os.MkdirAll(filepath.Dir(c.path), 0o700)
 	}
 	if err == nil {
-		tmp := c.path + ".tmp"
-		if err = os.WriteFile(tmp, data, 0o600); err == nil {
-			if err = os.Rename(tmp, c.path); err != nil {
-				os.Remove(tmp)
-			}
-		}
+		err = store.WriteFile(c.path, data)
 	}
 	if err != nil {
 		log.Printf("projects: saving %s: %v", c.path, err)

@@ -33,7 +33,7 @@ type TabRecord struct {
 	FloatOf       string   `json:"floatOf,omitempty"`
 }
 
-// Save writes tabs to path.tmp, then renames it over path.
+// Save writes tabs to path.tmp, flushes it to disk, then renames it over path.
 func Save(path string, tabs []TabRecord) error {
 	if tabs == nil {
 		tabs = []TabRecord{}
@@ -45,15 +45,36 @@ func Save(path string, tabs []TabRecord) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	return WriteFile(path, data)
+}
+
+// syncFile flushes f to disk; tests stand in for it.
+var syncFile = (*os.File).Sync
+
+// WriteFile replaces path with data as one step: it writes path.tmp, flushes
+// it to disk (on macOS, past the drive's own cache), then renames it over
+// path. Without the flush, a power cut soon after the rename can leave path
+// empty.
+func WriteFile(path string, data []byte) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	_, err = f.Write(data)
+	if err == nil {
+		err = syncFile(f)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
 		os.Remove(tmp)
-		return err
 	}
-	return nil
+	return err
 }
 
 // LoadTabs reads path. A missing file gives no tabs and no error.

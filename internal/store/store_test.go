@@ -36,6 +36,34 @@ func TestSaveLeavesNoTmp(t *testing.T) {
 	}
 }
 
+// The new contents are flushed to disk before they replace the old file, so
+// a power cut straight after a save leaves one whole file or the other.
+func TestSaveFlushesBeforeRenaming(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "tabs.json")
+	if err := Save(p, []TabRecord{{ID: "old"}}); err != nil {
+		t.Fatal(err)
+	}
+	synced := 0
+	old := syncFile
+	t.Cleanup(func() { syncFile = old })
+	syncFile = func(f *os.File) error {
+		synced++
+		if f.Name() != p+".tmp" {
+			t.Errorf("flushed %s, want the temp file", f.Name())
+		}
+		if recs, _ := LoadTabs(p); len(recs) != 1 || recs[0].ID != "old" {
+			t.Errorf("%s already replaced before the flush", p)
+		}
+		return f.Sync()
+	}
+	if err := Save(p, []TabRecord{{ID: "new"}}); err != nil {
+		t.Fatal(err)
+	}
+	if synced != 1 {
+		t.Fatalf("flushed %d times, want once", synced)
+	}
+}
+
 func TestLoadTabsMissing(t *testing.T) {
 	out, err := LoadTabs(filepath.Join(t.TempDir(), "none.json"))
 	if err != nil || len(out) != 0 {
