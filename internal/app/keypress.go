@@ -103,13 +103,14 @@ func (m *Model) keepsScroll(k string) bool {
 	return false
 }
 
-// sendKey sends a key to the focused tab's program.
+// sendKey sends a key to the focused terminal's program.
 func (m *Model) sendKey(msg tea.KeyPressMsg) {
-	if m.focused == "" {
+	id := m.termID()
+	if id == "" {
 		return
 	}
 	pk := protocol.KeyFrom(uv.Key(msg))
-	m.send(protocol.Message{Type: protocol.TypeKey, Tab: m.focused, Key: &pk})
+	m.send(protocol.Message{Type: protocol.TypeKey, Tab: id, Key: &pk})
 }
 
 // do runs an action on the focused tab.
@@ -148,7 +149,7 @@ func (m *Model) do(a keys.Action) tea.Cmd {
 	case keys.TabBar:
 		if m.zoomed {
 			m.zoomed = false // there's no bar to move through while zoomed
-			m.resizeTab()
+			m.syncShow()
 		}
 		m.mode, m.barSel = modeTabBar, max(at, 0)
 		m.nav.Reset()
@@ -165,10 +166,12 @@ func (m *Model) do(a keys.Action) tea.Cmd {
 		return m.openPalette(false)
 	case keys.Rail:
 		m.railChosen = !m.railChosen
-		m.resizeTab()
+		m.syncShow()
 	case keys.Zoom:
 		m.zoomed = !m.zoomed
-		m.resizeTab()
+		m.syncShow()
+	case keys.Float:
+		m.toggleFloat()
 	}
 	return nil
 }

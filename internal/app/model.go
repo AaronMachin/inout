@@ -75,9 +75,14 @@ type Model struct {
 	home   string
 
 	w, h    int
-	tabs    []protocol.TabInfo // by order
-	focused string
+	tabs    []protocol.TabInfo // by order, floats left out
+	focused string             // the tab: the float, when it shows, sits over it
 	screens map[string]*screen
+
+	floats     []protocol.TabInfo // the floating terminals, by order
+	floatShown bool               // the focused tab's float shows over it
+	floatAsked string             // the tab whose float was asked for and hasn't come yet
+	floatSeq   int
 
 	mode       mode
 	prefixSeq  int  // which prefix press a popup timer belongs to
@@ -104,10 +109,10 @@ type Model struct {
 
 	palette *palette // the command palette, while it's open
 
-	railChosen bool // the user chose the rail (for this window's life)
-	zoomed     bool // only the tab and the strip show
-	sentCols   int  // the size the last show gave the tab, so a resize is only sent when it changes
-	sentRows   int
+	railChosen  bool                // the user chose the rail (for this window's life)
+	zoomed      bool                // only the tab and the strip show
+	sentShown   []protocol.ShownTab // what the last show said, so it is only sent again when it changes
+	sentFocused string
 }
 
 type confirmation struct {
@@ -182,8 +187,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		default: // the tab, or the prefix pending, which the paste cancels
 			m.mode, m.popupShown = modeTab, false
 			m.toLive()
-			if m.focused != "" {
-				m.send(protocol.Message{Type: protocol.TypePaste, Tab: m.focused, Text: msg.Content})
+			if id := m.termID(); id != "" {
+				m.send(protocol.Message{Type: protocol.TypePaste, Tab: id, Text: msg.Content})
 			}
 		}
 	case serverMsg:
@@ -202,7 +207,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case reconnectedMsg:
 		m.srv, m.link = msg.srv, linkUp
 		m.gen++
-		m.pendingNew = 0
+		m.pendingNew, m.floatAsked = 0, ""
 		m.leaveCopy()
 		m.pendingCopy = nil
 		m.screens = map[string]*screen{}
@@ -239,14 +244,15 @@ func (m *Model) barWidth() int { return layout.BarCols(m.w, m.railChosen, m.zoom
 // railShown reports whether the bar is a rail.
 func (m *Model) railShown() bool { return m.barWidth() == layout.RailCols }
 
-// resizeTab sends the tab its new size after rail or zoom changed the tab
-// area, when the size is not the one it already has.
-func (m *Model) resizeTab() {
+// syncShow tells the server what the window shows when it is not what the
+// last show said: after rail or zoom changed the tab area, or the float
+// came or went.
+func (m *Model) syncShow() {
 	if m.w == 0 || m.h == 0 {
 		return
 	}
-	w, h := m.tabArea()
-	if w-m.shrink() == m.sentCols && h == m.sentRows {
+	shown, focused := m.shown()
+	if slices.Equal(shown, m.sentShown) && focused == m.sentFocused {
 		return
 	}
 	// The program redraws at the new size, so a frozen or scrolled view is out of date.
@@ -254,21 +260,31 @@ func (m *Model) resizeTab() {
 	m.sendShow()
 }
 
-// sendShow tells the server what the window shows: the focused tab at the
-// tab area's size, less the gutter with lineNumbers "always".
+// sendShow tells the server what the window shows.
 func (m *Model) sendShow() {
 	if m.w == 0 || m.h == 0 {
 		return
 	}
-	show := protocol.Message{Type: protocol.TypeShow, Focused: m.focused}
 	m.sentShrink = m.shrink()
-	m.sentCols, m.sentRows = 0, 0
-	if m.focused != "" {
-		w, h := m.tabArea()
-		m.sentCols, m.sentRows = w-m.sentShrink, h
-		show.Shown = []protocol.ShownTab{{Tab: m.focused, Cols: m.sentCols, Rows: m.sentRows}}
+	m.sentShown, m.sentFocused = m.shown()
+	m.send(protocol.Message{Type: protocol.TypeShow, Shown: m.sentShown, Focused: m.sentFocused})
+}
+
+// shown is what the window shows and which has focus: the focused tab at
+// the tab area's size, and while it shows, its float at the size inside the
+// box, with focus. Each is less the gutter with lineNumbers "always".
+func (m *Model) shown() ([]protocol.ShownTab, string) {
+	if m.focused == "" {
+		return nil, ""
 	}
-	m.send(show)
+	w, h := m.tabArea()
+	shown := []protocol.ShownTab{{Tab: m.focused, Cols: w - m.shrinkFor(w, h), Rows: h}}
+	f := m.shownFloat()
+	if f == "" {
+		return shown, m.focused
+	}
+	w, h = m.floatInner()
+	return append(shown, protocol.ShownTab{Tab: f, Cols: w - m.shrinkFor(w, h), Rows: h}), f
 }
 
 func (m *Model) setFocus(id string) {
@@ -277,6 +293,7 @@ func (m *Model) setFocus(id string) {
 	}
 	m.focused = id
 	m.leaveCopy()
+	m.askFloat()
 	m.sendShow()
 }
 

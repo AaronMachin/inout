@@ -25,6 +25,19 @@ func (m *Model) View() tea.View {
 	case m.focused == "" && len(m.tabs) == 0:
 		empty := "No tabs. Ctrl+t for a new tab, or " + m.keymap.Prefix() + " c for Claude."
 		layers = append(layers, lipgloss.NewLayer(lipgloss.NewStyle().Foreground(m.theme.Muted).Width(tabW).Render(empty)).X(barW))
+	case m.floatShown:
+		// The tab under the float stays live, and isn't dimmed.
+		if s := m.screens[m.focused]; s != nil {
+			g := m.shrinkFor(tabW, tabH)
+			if g > 0 {
+				layers = append(layers, lipgloss.NewLayer(m.liveGutterRows(m.focused, g, tabH)).X(barW))
+			}
+			layers = append(layers, lipgloss.NewLayer(strings.Join(s.lines[:min(tabH, len(s.lines))], "\n")).X(barW+g))
+		}
+		if m.shownFloat() != "" {
+			x, y, _, _ := m.floatRect()
+			layers = append(layers, lipgloss.NewLayer(m.floatBox()).X(x).Y(y).Z(1))
+		}
 	case m.screens[m.focused] != nil || m.offLive():
 		if m.gutter > 0 {
 			layers = append(layers, lipgloss.NewLayer(m.gutterRows(tabH)).X(barW))
@@ -49,13 +62,13 @@ func (m *Model) View() tea.View {
 	canvas := lipgloss.NewCanvas(m.w, m.h)
 	canvas.Compose(lipgloss.NewCompositor(layers...))
 	v.Content = canvas.Render()
-	v.Cursor = m.cursor(barW, tabW, tabH)
+	v.Cursor = m.cursor()
 	return v
 }
 
 // cursor is where the terminal's cursor goes: in the rename field or the
-// search, on copy mode's cursor, or where the focused tab's program has it.
-func (m *Model) cursor(barW, tabW, tabH int) *tea.Cursor {
+// search, on copy mode's cursor, or where the focused terminal's program has it.
+func (m *Model) cursor() *tea.Cursor {
 	if m.link != linkUp {
 		return nil
 	}
@@ -68,24 +81,26 @@ func (m *Model) cursor(barW, tabW, tabH int) *tea.Cursor {
 	if m.mode == modeConfirm || m.mode == modeTabBar {
 		return nil
 	}
-	x0 := barW + m.gutter
+	ox, oy := m.termOrigin()
+	termW, termH := m.termArea()
+	x0 := ox + m.gutter
 	if c := m.copy; c != nil {
 		if c.search != nil {
 			return tea.NewCursor(min(1+c.search.Cursor(), m.w-1), m.h-1)
 		}
 		x, y := x0+c.cur.col-c.pan, c.cur.row-m.viewTop()
-		if y < 0 || y >= tabH || x >= m.w {
+		if y < 0 || y >= termH || x >= ox+termW {
 			return nil
 		}
-		return tea.NewCursor(x, y)
+		return tea.NewCursor(x, oy+y)
 	}
-	s := m.screens[m.focused]
-	if s == nil || s.cursor.Hidden || s.cursor.X >= tabW-m.gutter {
+	s := m.screens[m.termID()]
+	if s == nil || s.cursor.Hidden || s.cursor.X >= termW-m.gutter {
 		return nil
 	}
 	y := s.top() + s.cursor.Y - m.viewTop()
-	if y >= tabH {
+	if y >= termH {
 		return nil
 	}
-	return tea.NewCursor(x0+s.cursor.X, y)
+	return tea.NewCursor(x0+s.cursor.X, oy+y)
 }

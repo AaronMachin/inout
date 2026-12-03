@@ -19,7 +19,7 @@ import (
 const gutterMinDigits, gutterMinTab = 3, 10
 
 func (m *Model) gutterShown() bool {
-	if m.focused == "" {
+	if m.termID() == "" {
 		return false
 	}
 	switch m.set.LineNumbers {
@@ -32,28 +32,41 @@ func (m *Model) gutterShown() bool {
 	return false
 }
 
-// gutterWidth is the gutter's width with its space, or 0 when it doesn't
-// show. It is sized for the most lines a tab holds (its history and its
-// screen), so it doesn't change width as you scroll.
+// gutterWidth is the focused terminal's gutter's width with its space, or
+// 0 when it doesn't show.
 func (m *Model) gutterWidth() int {
 	if !m.gutterShown() {
 		return 0
 	}
-	tabW, tabH := m.tabArea()
-	w := max(len(strconv.Itoa(max(m.set.Scrollback, 0)+tabH)), gutterMinDigits) + 1
-	if tabW-w < gutterMinTab {
-		return 0
-	}
-	return w
+	return m.gutterFor(m.termArea())
 }
 
-// shrink is the columns the gutter takes from the program's width: all of
-// it with "always", none otherwise.
+// gutterFor is the width of a gutter beside a terminal w×h, or 0 when there
+// isn't room. It is sized for the most lines a terminal holds (its history
+// and its screen), so it doesn't change width as you scroll.
+func (m *Model) gutterFor(w, h int) int {
+	g := max(len(strconv.Itoa(max(m.set.Scrollback, 0)+h)), gutterMinDigits) + 1
+	if w-g < gutterMinTab {
+		return 0
+	}
+	return g
+}
+
+// shrink is the columns the gutter takes from the focused terminal's
+// program: all of it with "always", none otherwise.
 func (m *Model) shrink() int {
+	if !m.gutterShown() {
+		return 0
+	}
+	return m.shrinkFor(m.termArea())
+}
+
+// shrinkFor is the columns the gutter takes from a program drawn w×h.
+func (m *Model) shrinkFor(w, h int) int {
 	if m.set.LineNumbers != "always" {
 		return 0
 	}
-	return m.gutterWidth()
+	return m.gutterFor(w, h)
 }
 
 // syncGutter takes the gutter's width for drawing, and tells the server
@@ -71,26 +84,40 @@ func (m *Model) syncGutter() {
 // its distance from the cursor.
 func (m *Model) gutterRows(tabH int) string {
 	cursor := m.screenTop()
-	if s := m.screens[m.focused]; s != nil {
+	if s := m.screens[m.termID()]; s != nil {
 		cursor += s.cursor.Y
 	}
 	if m.copy != nil {
 		cursor = m.copy.cur.row
 	}
-	oldest, top := m.oldest(), m.viewTop()
+	return m.gutterLines(cursor, m.oldest(), m.viewTop(), m.gutter, tabH)
+}
+
+// liveGutterRows draws a gutter width wide for a terminal not in copy mode
+// or scrolled back: the tab under the float, with lineNumbers "always".
+func (m *Model) liveGutterRows(id string, width, rows int) string {
+	s := m.screens[id]
+	if s == nil {
+		return ""
+	}
+	return m.gutterLines(s.top()+s.cursor.Y, s.dropped, s.top(), width, rows)
+}
+
+// gutterLines is rows gutter rows width wide, the first for line top.
+func (m *Model) gutterLines(cursor, oldest, top, width, n int) string {
 	distance := lipgloss.NewStyle().Foreground(m.theme.Muted)
 	current := lipgloss.NewStyle().Foreground(m.theme.Accent)
-	rows := make([]string, tabH)
+	rows := make([]string, n)
 	for y := range rows {
 		line := top + y
-		n, style := line-cursor, distance
-		if n < 0 {
-			n = -n
+		d, style := line-cursor, distance
+		if d < 0 {
+			d = -d
 		}
-		if n == 0 {
-			n, style = line-oldest+1, current
+		if d == 0 {
+			d, style = line-oldest+1, current
 		}
-		rows[y] = style.Render(fmt.Sprintf("%*d ", m.gutter-1, n))
+		rows[y] = style.Render(fmt.Sprintf("%*d ", width-1, d))
 	}
 	return strings.Join(rows, "\n")
 }

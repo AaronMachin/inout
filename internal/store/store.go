@@ -17,7 +17,8 @@ type Modes struct {
 
 // TabRecord is one saved tab. Project is the git root of Cwd (the main
 // checkout for a worktree), or Cwd itself outside git. Kind is "shell",
-// "claude" or "command".
+// "claude" or "command". FloatOf is set on a floating terminal's record to
+// the id of the tab it belongs to; a tab has at most one.
 type TabRecord struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
@@ -29,6 +30,7 @@ type TabRecord struct {
 	ClaudeSession string   `json:"claudeSession"`
 	Order         int      `json:"order"`
 	Modes         Modes    `json:"modes"`
+	FloatOf       string   `json:"floatOf,omitempty"`
 }
 
 // Save writes tabs to path.tmp, then renames it over path.

@@ -28,6 +28,7 @@ const (
 	Palette        Action = "palette"
 	Rail           Action = "rail"
 	Zoom           Action = "zoom"
+	Float          Action = "float"
 	Detach         Action = "detach"
 	QuitAll        Action = "quit-all"
 
@@ -66,6 +67,7 @@ var labels = map[Action]string{
 	Palette:        "Command palette",
 	Rail:           "Rail mode",
 	Zoom:           "Zoom",
+	Float:          "Floating terminal",
 	Detach:         "Detach",
 	QuitAll:        "Quit InOut",
 	SendToTab:      "Send the key to the tab",
@@ -88,7 +90,7 @@ func All() []Action {
 	for n := 1; n <= 9; n++ {
 		out = append(out, GoToTab(n))
 	}
-	return append(out, CloseTab, RenameTab, CopyMode, TabBar, Palette, Rail, Zoom, Detach, QuitAll)
+	return append(out, CloseTab, RenameTab, CopyMode, TabBar, Palette, Float, Rail, Zoom, Detach, QuitAll)
 }
 
 // defaultDirect is each action's direct keys, in the order the strip lists them.
@@ -97,6 +99,7 @@ var defaultDirect = []struct {
 	keys   []string
 	short  string // the strip's label
 }{
+	{Float, []string{`ctrl+\`}, "floating terminal"},
 	{NewTab, []string{"ctrl+t"}, "new"},
 	{NextTab, []string{"ctrl+shift+n"}, "next"},
 	{PrevTab, []string{"ctrl+shift+p"}, "previous"},
@@ -130,6 +133,7 @@ var afterPrefix = []struct {
 		{"[", []string{"["}, CopyMode},
 		{"b", []string{"b"}, TabBar},
 		{": /", []string{":", "/"}, Palette},
+		{`\`, []string{`\`}, Float},
 		{"R", []string{"R"}, Rail},
 		{"z", []string{"z"}, Zoom},
 		{"d", []string{"d"}, Detach},

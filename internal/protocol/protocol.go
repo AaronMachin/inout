@@ -90,6 +90,9 @@ type Message struct {
 	Argv []string `json:"argv,omitempty"`
 	Cwd  string   `json:"cwd,omitempty"`
 	Name string   `json:"name,omitempty"`
+	// FloatOf, in new, asks for that tab's floating terminal: a shell in
+	// the tab's folder, made on first use. Asking again makes no second one.
+	FloatOf string `json:"floatOf,omitempty"`
 
 	// move: the new position.
 	To int `json:"to,omitempty"`
@@ -144,6 +147,8 @@ type TabInfo struct {
 	// colour as "#rrggbb"; both are empty until the server has worked them out.
 	Project string `json:"project"`
 	Colour  string `json:"colour"`
+	// FloatOf is set on a floating terminal: the id of the tab it belongs to.
+	FloatOf string `json:"floatOf,omitempty"`
 }
 
 // Cursor is the cursor position in a screen message.

@@ -70,7 +70,7 @@ func (m *Model) findOnScreen(query string, row int) {
 
 // findPage asks for the next page of history a search looks through.
 func (m *Model) findPage(job *findJob) {
-	_, tabH := m.tabArea()
+	_, tabH := m.termArea()
 	page := 2 * tabH
 	base := m.copy.base
 	from, to := job.next, min(job.next+page, base)
@@ -120,7 +120,7 @@ func (m *Model) searchReply(msg protocol.Message) {
 
 // jump moves the cursor to a match and the view to put it in the middle.
 func (m *Model) jump(p pos) {
-	_, tabH := m.tabArea()
+	_, tabH := m.termArea()
 	m.copy.cur = p
 	m.scroll.top = p.row - tabH/2
 	m.showCursor()

@@ -115,14 +115,15 @@ func (m *Model) mouse(msg tea.MouseMsg) {
 	if e.Button != tea.MouseLeft && !(m.copy != nil && m.copy.dragging) {
 		return
 	}
-	tabW, tabH := m.tabArea()
-	x, y := e.X-m.barWidth()-m.gutter, e.Y
+	tabW, tabH := m.termArea()
+	ox, oy := m.termOrigin()
+	x, y := e.X-ox-m.gutter, e.Y-oy
 	at := func(c *copyMode) pos {
 		return pos{m.scroll.top + max(min(y, tabH-1), 0), max(min(x+c.pan, c.cols-1), 0)}
 	}
 	switch msg.(type) {
 	case tea.MouseClickMsg:
-		if m.link != linkUp || x < 0 || x >= tabW-m.gutter || y >= tabH || m.focused == "" {
+		if m.link != linkUp || x < 0 || x >= tabW-m.gutter || y < 0 || y >= tabH || m.termID() == "" {
 			return
 		}
 		switch m.mode {

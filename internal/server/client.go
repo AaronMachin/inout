@@ -132,6 +132,12 @@ func (c *client) handle(m protocol.Message) bool {
 	case protocol.TypeHistory:
 		c.history(m)
 	case protocol.TypeNew:
+		if m.FloatOf != "" {
+			if _, err := c.srv.tabs.NewFloat(m.FloatOf, c.tabCwd(m.FloatOf)); err != nil {
+				c.fail(m.ID, err.Error())
+			}
+			return true
+		}
 		cwd := m.Cwd
 		if cwd == "" {
 			cwd = c.focusedCwd() // New falls back to $HOME
@@ -259,6 +265,12 @@ func (c *client) focusedCwd() string {
 	c.mu.Lock()
 	id := c.focused
 	c.mu.Unlock()
+	return c.tabCwd(id)
+}
+
+// tabCwd is the folder of tab id's program now, the folder last recorded for
+// it when it doesn't answer, or "" for no such tab.
+func (c *client) tabCwd(id string) string {
 	tab := c.srv.tabs.Get(id)
 	if tab == nil {
 		return ""
@@ -267,10 +279,12 @@ func (c *client) focusedCwd() string {
 	go func() { _, _, cwd := tab.Term.Info(); got <- cwd }()
 	select {
 	case cwd := <-got:
-		return cwd
+		if cwd != "" {
+			return cwd
+		}
 	case <-time.After(infoWait): // a stuck tab: Info waits to write to its holder
-		return ""
 	}
+	return tab.Record.Cwd
 }
 
 // infoWait is how long new waits for the focused tab's folder: a little

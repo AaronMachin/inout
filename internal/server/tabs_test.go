@@ -20,6 +20,7 @@ import (
 
 	"github.com/AaronMachin/inout/internal/paths"
 	"github.com/AaronMachin/inout/internal/projects"
+	"github.com/AaronMachin/inout/internal/protocol"
 	"github.com/AaronMachin/inout/internal/settings"
 	"github.com/AaronMachin/inout/internal/store"
 	"github.com/AaronMachin/inout/internal/theme"
@@ -624,4 +625,167 @@ func TestLookupGitCouldNotAnswerIsAskedAgain(t *testing.T) {
 	eventually(t, 10*time.Second, "the tab to get the repo's project after the retry", func() bool {
 		return ts.Get(id).Record.Project == repo && ts.Get(id).Colour != ""
 	})
+}
+
+// floatsOf is the listed tabs that are floats.
+func floatsOf(ts *Tabs) []*Tab {
+	var out []*Tab
+	for _, tab := range ts.List() {
+		if tab.Record.FloatOf != "" {
+			out = append(out, tab)
+		}
+	}
+	return out
+}
+
+func TestNewFloatIsOnePerOwner(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	owner, err := ts.New("command", dir, "", []string{"sleep", "60"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := ts.NewFloat(owner.Record.ID, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Record.FloatOf != owner.Record.ID || f.Record.Kind != "shell" || f.Record.Cwd != dir {
+		t.Fatalf("float %+v", f.Record)
+	}
+	again, err := ts.NewFloat(owner.Record.ID, dir)
+	if err != nil || again.Record.ID != f.Record.ID {
+		t.Fatalf("second NewFloat gave %v, %v; want the same float", again, err)
+	}
+	if n := len(ts.List()); n != 2 {
+		t.Fatalf("%d tabs, want the owner and its float", n)
+	}
+	if _, err := ts.NewFloat(f.Record.ID, dir); err == nil {
+		t.Fatal("a float of a float was made")
+	}
+	if _, err := ts.NewFloat("nosuchtab", dir); err == nil {
+		t.Fatal("a float of no tab was made")
+	}
+}
+
+func TestClosingOwnerClosesItsFloat(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	owner, _ := ts.New("command", dir, "", []string{"sleep", "60"})
+	other, _ := ts.New("command", dir, "", []string{"sleep", "60"})
+	ts.NewFloat(other.Record.ID, dir)
+	if _, err := ts.NewFloat(owner.Record.ID, dir); err != nil {
+		t.Fatal(err)
+	}
+	ts.Close(owner.Record.ID)
+	eventually(t, 5*time.Second, "the owner and its float to go", func() bool { return len(ts.List()) == 2 })
+	if fs := floatsOf(ts); len(fs) != 1 || fs[0].Record.FloatOf != other.Record.ID {
+		t.Fatalf("floats left %+v", fs)
+	}
+}
+
+func TestOwnerExitingClosesItsFloat(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	owner, _ := ts.New("command", dir, "", []string{"sleep", "1"})
+	if _, err := ts.NewFloat(owner.Record.ID, dir); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 10*time.Second, "the owner and its float to go", func() bool { return len(ts.List()) == 0 })
+}
+
+func TestMoveCountsOwnersOnly(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	a, _ := ts.New("command", dir, "", []string{"sleep", "60"})
+	ts.NewFloat(a.Record.ID, dir)
+	b, _ := ts.New("command", dir, "", []string{"sleep", "60"})
+	// a is 1st and b 2nd among owners; moving a to 2nd puts it after b.
+	ts.Move(a.Record.ID, 1)
+	var owners []string
+	for _, tab := range ts.List() {
+		if tab.Record.FloatOf == "" {
+			owners = append(owners, tab.Record.ID)
+		}
+	}
+	if want := []string{b.Record.ID, a.Record.ID}; !reflect.DeepEqual(owners, want) {
+		t.Fatalf("owners %v, want %v", owners, want)
+	}
+}
+
+func TestFloatsSurviveStart(t *testing.T) {
+	dir := setup(t)
+	first := newTabs(t)
+	owner, _ := first.New("command", dir, "", []string{"sleep", "60"})
+	f, err := first.NewFloat(owner.Record.ID, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.DetachAll()
+
+	second := newTabs(t)
+	Start(second, saved(t))
+	back := second.Get(f.Record.ID)
+	if back == nil || back.Record.FloatOf != owner.Record.ID || second.Get(owner.Record.ID) == nil {
+		t.Fatalf("after Start: %v", ids(second.List()))
+	}
+}
+
+func TestFloatWithoutItsOwnerIsClosedAtStart(t *testing.T) {
+	dir := setup(t)
+	first := newTabs(t)
+	owner, _ := first.New("command", dir, "", []string{"sleep", "60"})
+	f, err := first.NewFloat(owner.Record.ID, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.DetachAll()
+	// The owner's program exited while no server ran.
+	var recs []store.TabRecord
+	for _, r := range saved(t) {
+		if r.ID != owner.Record.ID {
+			recs = append(recs, r)
+		}
+	}
+	second := newTabs(t)
+	Start(second, recs)
+	eventually(t, 5*time.Second, "the orphaned float to close", func() bool { return second.Get(f.Record.ID) == nil })
+	eventually(t, 5*time.Second, "the orphaned float's program to stop", func() bool { return !holderRunning(f.Record.ID) })
+}
+
+func TestNewFloatOverTheProtocol(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	owner := c.newTab("command", "sleep", "60")
+	c.send(protocol.Message{Type: protocol.TypeNew, Kind: "shell", FloatOf: owner})
+	var float string
+	c.next("tabs with the float", func(m protocol.Message) bool {
+		for _, tab := range m.Tabs {
+			if tab.FloatOf == owner {
+				float = tab.ID
+			}
+		}
+		return m.Type == protocol.TypeTabs && float != ""
+	})
+	c.newTab("command", "sleep", "60") // after the float by order, so not who it hands back to
+	c.show(float, 60, 15, owner, float)
+	c.next("a screen of the float", func(m protocol.Message) bool { return m.Type == protocol.TypeScreen && m.Tab == float })
+
+	// Asking again makes no second float.
+	c.send(protocol.Message{Type: protocol.TypeNew, Kind: "shell", FloatOf: owner})
+	time.Sleep(300 * time.Millisecond)
+	c.mu.Lock()
+	n := len(c.tabs)
+	c.mu.Unlock()
+	if n != 3 {
+		t.Fatalf("%d tabs, want two and one float", n)
+	}
+
+	// The float's shell exits: focus goes back to its owner.
+	c.typeText(float, "exit\r")
+	s := c.next("a screen that moves focus", func(m protocol.Message) bool { return m.Type == protocol.TypeScreen && m.Focused != "" })
+	if s.Tab != owner || s.Focused != owner {
+		t.Fatalf("screen %+v, want the owner with focus", s)
+	}
 }

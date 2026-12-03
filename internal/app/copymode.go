@@ -45,14 +45,14 @@ type copyMode struct {
 	dragging    bool
 }
 
-// startCopy freezes the focused tab's view where it is, scrolled back or
+// startCopy freezes the focused terminal's view where it is, scrolled back or
 // not, and starts copy mode with the cursor where the program has it.
 func (m *Model) startCopy() {
-	s := m.screens[m.focused]
+	s := m.screens[m.termID()]
 	if s == nil || m.link != linkUp {
 		return
 	}
-	tabW, tabH := m.tabArea()
+	tabW, tabH := m.termArea()
 	c := &copyMode{
 		snapshot: make([]string, tabH), snapText: make([]protocol.PlainLine, tabH),
 		base: s.top(), cols: tabW - m.sentShrink, nav: keys.NewTextNav(m.set.Vim), inclusive: m.set.Vim,
@@ -65,7 +65,7 @@ func (m *Model) startCopy() {
 		c.snapText[i] = protocol.PlainLine{Text: text, Wrapped: ansi.StringWidth(text) >= c.cols}
 	}
 	if !m.scroll.on {
-		m.scroll = newScrollback(m.focused)
+		m.scroll = newScrollback(m.termID())
 		m.scroll.on, m.scroll.top = true, c.base
 	}
 	m.copy, m.mode = c, modeCopy
@@ -91,7 +91,7 @@ func (m *Model) lastRow() int  { return m.copy.base + len(m.copy.snapshot) - 1 }
 
 // keepInView moves the cursor into the view after the view moved.
 func (c *copyMode) keepInView(m *Model) {
-	_, tabH := m.tabArea()
+	_, tabH := m.termArea()
 	top := m.scroll.top
 	c.cur.row = max(min(c.cur.row, top+tabH-1), top)
 }
@@ -100,7 +100,7 @@ func (c *copyMode) keepInView(m *Model) {
 // and sideways when the gutter leaves too little room for the frozen rows.
 func (m *Model) showCursor() {
 	c := m.copy
-	tabW, tabH := m.tabArea()
+	tabW, tabH := m.termArea()
 	top := m.scroll.top
 	if c.cur.row < top {
 		top = c.cur.row

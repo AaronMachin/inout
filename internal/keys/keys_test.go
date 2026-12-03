@@ -119,7 +119,7 @@ func TestStripOrder(t *testing.T) {
 	for _, h := range km.Hints() {
 		got = append(got, h.Key)
 	}
-	want := []string{"ctrl+space", "ctrl+t", "ctrl+shift+n", "ctrl+shift+p", "ctrl+alt+left", "ctrl+alt+right", "ctrl+x", "ctrl+shift+b", "ctrl+alt+p"}
+	want := []string{"ctrl+space", `ctrl+\`, "ctrl+t", "ctrl+shift+n", "ctrl+shift+p", "ctrl+alt+left", "ctrl+alt+right", "ctrl+x", "ctrl+shift+b", "ctrl+alt+p"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("hints %v\nwant  %v", got, want)
 	}
@@ -150,7 +150,7 @@ func TestPopupGroups(t *testing.T) {
 	if got, want := keysOf(groups[1]), []string{"c"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Claude %v, want %v", got, want)
 	}
-	if got, want := keysOf(groups[2]), []string{"[", "b", ": /", "R", "z", "d", "Q", "ctrl+space", "direct key"}; !reflect.DeepEqual(got, want) {
+	if got, want := keysOf(groups[2]), []string{"[", "b", ": /", `\`, "R", "z", "d", "Q", "ctrl+space", "direct key"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("View %v, want %v", got, want)
 	}
 	if groups[1].Items[0].Label != "New Claude tab" {
@@ -184,5 +184,22 @@ func TestKeyForShowsTheKeysAsTheUserHasThem(t *testing.T) {
 		if got := km.KeyFor(a); got != want {
 			t.Errorf("KeyFor(%s) = %q, want %q", a, got, want)
 		}
+	}
+}
+
+func TestFloatKeys(t *testing.T) {
+	km := Resolve(defaults(t))
+	if a, ok := km.Direct(`ctrl+\`); !ok || a != Float {
+		t.Fatalf(`ctrl+\ does %q`, a)
+	}
+	if a, ok := km.AfterPrefix(`\`); !ok || a != Float {
+		t.Fatalf(`prefix \ does %q`, a)
+	}
+	// The prefix then ctrl+\ sends a real ctrl+\ to the terminal.
+	if a, ok := km.AfterPrefix(`ctrl+\`); !ok || a != SendToTab {
+		t.Fatalf(`prefix ctrl+\ does %q`, a)
+	}
+	if Float.Label() != "Floating terminal" {
+		t.Fatalf("label %q", Float.Label())
 	}
 }

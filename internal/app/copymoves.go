@@ -14,7 +14,7 @@ import (
 // move carries out one Nav move count times.
 func (m *Model) move(move keys.Move, count int) {
 	c := m.copy
-	_, tabH := m.tabArea()
+	_, tabH := m.termArea()
 	top := m.scroll.top
 	half := max(tabH/2, 1)
 	switch move {

@@ -70,12 +70,13 @@ func (m *Model) fromServer(msg protocol.Message) {
 			m.screens[msg.Tab] = s
 		}
 		s.apply(msg)
-		if msg.Focused != "" && msg.Focused != m.focused {
-			// The server moved this window on from a tab that went.
+		if msg.Focused != "" && msg.Focused != m.focused && m.isTab(msg.Focused) {
+			// The server moved this window on from a tab that went. A float
+			// it names is ignored: the window says which float it shows.
 			m.focused = msg.Focused
 			m.leaveCopy()
 		}
-		if msg.Tab == m.focused {
+		if msg.Tab == m.termID() {
 			m.screenChanged()
 		}
 	case protocol.TypeHistory:
@@ -87,24 +88,37 @@ func (m *Model) fromServer(msg protocol.Message) {
 		if strings.HasPrefix(msg.ID, "new-") && m.pendingNew > 0 {
 			m.pendingNew--
 		}
+		if strings.HasPrefix(msg.ID, "float-") {
+			m.floatRefused()
+		}
 	}
 }
 
-// applyTabs takes the server's tab list. A tab this window asked for takes
-// focus when it comes; when the focused tab has gone, the next one by order
-// takes it, else the previous, else nothing.
+// applyTabs takes the server's tab list, floats apart. A tab this window
+// asked for takes focus when it comes; when the focused tab has gone, the
+// next one by order takes it, else the previous, else nothing. When the
+// float that shows has gone, the float hides.
 func (m *Model) applyTabs(list []protocol.TabInfo) {
-	old := m.tabs
-	m.tabs = slices.Clone(list)
-	slices.SortStableFunc(m.tabs, func(a, b protocol.TabInfo) int { return a.Order - b.Order })
+	old, shownFloat := m.tabs, m.shownFloat()
+	list = slices.Clone(list)
+	slices.SortStableFunc(list, func(a, b protocol.TabInfo) int { return a.Order - b.Order })
+	m.tabs, m.floats = nil, nil
+	for _, t := range list {
+		if t.FloatOf != "" {
+			m.floats = append(m.floats, t)
+		} else {
+			m.tabs = append(m.tabs, t)
+		}
+	}
 	has := func(tabs []protocol.TabInfo, id string) bool {
 		return slices.ContainsFunc(tabs, func(t protocol.TabInfo) bool { return t.ID == id })
 	}
 	for id := range m.screens {
-		if !has(m.tabs, id) {
+		if !has(m.tabs, id) && !has(m.floats, id) {
 			delete(m.screens, id)
 		}
 	}
+	m.floatsChanged(shownFloat)
 	var added []string
 	for _, t := range m.tabs {
 		if !has(old, t.ID) {
@@ -123,6 +137,8 @@ func (m *Model) applyTabs(list []protocol.TabInfo) {
 	default:
 		m.setFocus(m.neighbour(old))
 	}
+	m.askFloat()
+	m.syncShow()
 }
 
 // neighbour is the tab to focus after the focused one went from old: the

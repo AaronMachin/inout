@@ -161,6 +161,7 @@ type Server struct {
 	clients map[*client]bool
 	nextID  int
 	order   []string             // tab ids by order, including removed tabs whose event is still to come
+	floatOf map[string]string    // each float's owner, as the last event left them
 	inputs  map[string]*tabInput // each tab's input goroutine
 }
 
@@ -285,12 +286,21 @@ func (s *Server) handle(e Event) {
 		return
 	}
 	list := s.tabs.List()
-	ids := make([]string, len(list))
-	for i, tab := range list {
-		ids[i] = tab.Record.ID
+	// The order is of tabs that are not floats: a float is never moved to
+	// when another tab goes. One that goes hands focus back to its owner.
+	var ids []string
+	floatOf := map[string]string{}
+	for _, tab := range list {
+		if owner := tab.Record.FloatOf; owner != "" {
+			floatOf[tab.Record.ID] = owner
+		} else {
+			ids = append(ids, tab.Record.ID)
+		}
 	}
 	s.mu.Lock()
 	before := s.order
+	owner := s.floatOf[e.Tab]
+	s.floatOf = floatOf
 	gone := ""
 	if e.Kind == EventRemoved {
 		gone = e.Tab
@@ -310,6 +320,9 @@ func (s *Server) handle(e Event) {
 	switch e.Kind {
 	case EventRemoved:
 		next := neighbour(before, ids, e.Tab)
+		if owner != "" && slices.Contains(ids, owner) {
+			next = owner
+		}
 		for _, c := range clients {
 			c.vanished(e.Tab, next)
 		}
@@ -377,7 +390,7 @@ func tabsMessage(list []*Tab) protocol.Message {
 		// A shell is running when a command has the pty; any other kind's
 		// program is what runs, so the tab is running while it exists.
 		running := r.Kind != "shell" || tab.Busy
-		infos[i] = protocol.TabInfo{ID: r.ID, Name: r.Name, Kind: r.Kind, Cwd: r.Cwd, Running: running, Order: r.Order, Project: r.Project, Colour: tab.Colour}
+		infos[i] = protocol.TabInfo{ID: r.ID, Name: r.Name, Kind: r.Kind, Cwd: r.Cwd, Running: running, Order: r.Order, Project: r.Project, Colour: tab.Colour, FloatOf: r.FloatOf}
 	}
 	return protocol.Message{Type: protocol.TypeTabs, Tabs: infos}
 }

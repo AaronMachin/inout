@@ -90,6 +90,7 @@ type Tabs struct {
 	saveTimer *time.Timer
 
 	startMu sync.Mutex // held while Start brings back one record
+	floatMu sync.Mutex // held while NewFloat finds or makes a float
 
 	saveMu sync.Mutex   // one write of tabs.json at a time
 	saves  atomic.Int64 // how many saves, for tests
@@ -145,6 +146,43 @@ func (ts *Tabs) New(kind, cwd, name string, argv []string) (*Tab, error) {
 	default:
 		return nil, fmt.Errorf("unknown kind of tab %q", kind)
 	}
+	return ts.add(rec)
+}
+
+// NewFloat returns owner's floating terminal, starting one (a shell in cwd)
+// when owner has none. Asks are taken one at a time, so two make one float.
+func (ts *Tabs) NewFloat(owner, cwd string) (*Tab, error) {
+	ts.floatMu.Lock()
+	defer ts.floatMu.Unlock()
+	ts.mu.Lock()
+	o := ts.tabs[owner]
+	if o == nil || o.tab.Record.FloatOf != "" {
+		ts.mu.Unlock()
+		return nil, errors.New("no such tab for a floating terminal")
+	}
+	for _, e := range ts.tabs {
+		if e.tab.Record.FloatOf == owner {
+			tab := e.tab
+			ts.mu.Unlock()
+			return &tab, nil
+		}
+	}
+	for _, r := range ts.pending {
+		if r.FloatOf == owner {
+			ts.mu.Unlock()
+			return nil, errors.New("that tab's floating terminal is still being brought back")
+		}
+	}
+	ts.mu.Unlock()
+	tab, err := ts.add(store.TabRecord{ID: newID(), Kind: "shell", Cwd: usableDir(cwd), Argv: ts.shellArgv(), FloatOf: owner})
+	if err == nil && ts.Get(owner) == nil {
+		ts.Close(tab.Record.ID) // the owner closed while it started
+	}
+	return tab, err
+}
+
+// add starts rec's program and lists it, named after its program unless renamed.
+func (ts *Tabs) add(rec store.TabRecord) (*Tab, error) {
 	if !rec.Renamed {
 		rec.Name = filepath.Base(rec.Argv[0])
 	}
@@ -204,16 +242,41 @@ func (ts *Tabs) started(e *entry) {
 	ts.events.push(Event{EventAdded, e.tab.Record.ID})
 }
 
-// Close hangs up the tab's program. The tab goes once the program exits.
+// Close hangs up the tab's program, and its float's. The tab goes once the
+// program exits.
 func (ts *Tabs) Close(id string) {
 	ts.mu.Lock()
-	var tm *term.Term
-	if e := ts.tabs[id]; e != nil {
-		e.hungUp, tm = true, e.tab.Term
+	var terms []*term.Term
+	for _, e := range ts.tabs {
+		if e.tab.Record.ID == id || e.tab.Record.FloatOf == id {
+			e.hungUp = true
+			terms = append(terms, e.tab.Term)
+		}
 	}
 	ts.mu.Unlock()
-	if tm != nil {
+	for _, tm := range terms {
 		tm.Close()
+	}
+}
+
+// closeOrphanFloats closes the floats whose owner is neither listed nor held
+// aside: the owner's program exited while no server ran, or couldn't be
+// brought back.
+func (ts *Tabs) closeOrphanFloats() {
+	ts.mu.Lock()
+	var orphans []string
+	for id, e := range ts.tabs {
+		owner := e.tab.Record.FloatOf
+		if owner == "" || ts.tabs[owner] != nil {
+			continue
+		}
+		if _, held := ts.heldAside[owner]; !held {
+			orphans = append(orphans, id)
+		}
+	}
+	ts.mu.Unlock()
+	for _, id := range orphans {
+		ts.Close(id)
 	}
 }
 
@@ -225,16 +288,17 @@ func (ts *Tabs) Rename(id, name string) {
 	})
 }
 
-// Move puts the tab at position to in List's order. The listed tabs swap
-// Order values among themselves, so records Start hasn't reached and those
-// held aside keep their places.
+// Move puts the tab at position to in List's order, counting tabs that are
+// not floats (floats are never shown in a row of tabs, so never moved). The
+// listed tabs swap Order values among themselves, so records Start hasn't
+// reached, those held aside and floats keep their places.
 func (ts *Tabs) Move(id string, to int) {
 	ts.mu.Lock()
-	if ts.tabs[id] == nil {
+	if e := ts.tabs[id]; e == nil || e.tab.Record.FloatOf != "" {
 		ts.mu.Unlock()
 		return
 	}
-	order := ts.ordered()
+	order := slices.DeleteFunc(ts.ordered(), func(e *entry) bool { return e.tab.Record.FloatOf != "" })
 	values := make([]int, len(order))
 	for i, e := range order {
 		values[i] = e.tab.Record.Order
@@ -562,6 +626,7 @@ func (ts *Tabs) drop(id string, keepLog bool) {
 	e := ts.tabs[id]
 	delete(ts.tabs, id)
 	ts.mu.Unlock()
+	go ts.Close(id) // its float, if it has one; Close writes to the holder, so never on watch
 	os.Remove(paths.HolderExit(id))
 	if !keepLog {
 		os.Remove(paths.HolderLog(id))

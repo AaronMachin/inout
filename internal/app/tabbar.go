@@ -14,6 +14,9 @@ import (
 // edgeCols is the width of the coloured edge down the left of each tab in the full bar.
 const edgeCols = 2
 
+// floatMark ends the first row of a tab with a floating terminal in the full bar.
+const floatMark = " ⌗ "
+
 // tabBar draws the tab bar, barW columns by tabH rows, border included: the
 // full bar, or a rail when barW is that narrow. The border takes the focused
 // tab's project colour, as the edge beside the terminal.
@@ -57,7 +60,12 @@ func (m *Model) tabBar(barW, tabH int) string {
 			name, detail = name.Background(t.Selected), detail.Background(t.Selected)
 		}
 		edge := lipgloss.NewStyle().Background(m.projectColour(tab)).Render(strings.Repeat(" ", edgeCols))
-		out = append(out, edge+name.Render(fit(first, textW)), edge+detail.Render(fit(second, textW)))
+		top := name.Render(fit(first, textW))
+		if m.floatFor(tab.ID) != "" && textW > ansi.StringWidth(floatMark) {
+			// The tab has a floating terminal.
+			top = name.Render(fit(first, textW-ansi.StringWidth(floatMark))) + detail.Render(floatMark)
+		}
+		out = append(out, edge+top, edge+detail.Render(fit(second, textW)))
 	}
 	for len(out) < rows {
 		out = append(out, strings.Repeat(" ", max(inner, 0)))

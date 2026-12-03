@@ -63,7 +63,7 @@ func (m *Model) screenTop() int {
 	if m.copy != nil {
 		return m.copy.base
 	}
-	if s := m.screens[m.focused]; s != nil {
+	if s := m.screens[m.termID()]; s != nil {
 		return s.top()
 	}
 	return 0
@@ -71,7 +71,7 @@ func (m *Model) screenTop() int {
 
 // oldest is the line number of the oldest line the tab still holds.
 func (m *Model) oldest() int {
-	if s := m.screens[m.focused]; s != nil {
+	if s := m.screens[m.termID()]; s != nil {
 		return s.dropped
 	}
 	return 0
@@ -88,16 +88,18 @@ func (m *Model) viewTop() int {
 // wheel handles a wheel notch: the program gets it when it asks for the
 // wheel, else the window scrolls its own view.
 func (m *Model) wheel(msg tea.MouseWheelMsg) {
-	if m.focused == "" || m.link != linkUp || (m.mode != modeTab && m.mode != modeCopy) {
+	id := m.termID()
+	if id == "" || m.link != linkUp || (m.mode != modeTab && m.mode != modeCopy) {
 		return
 	}
 	up := msg.Button == tea.MouseWheelUp
 	if !up && msg.Button != tea.MouseWheelDown {
 		return
 	}
-	if s := m.screens[m.focused]; !m.offLive() && s != nil && s.wantsWheel {
-		x := max(msg.X-m.barWidth()-m.gutter, 0)
-		m.send(protocol.Message{Type: protocol.TypeWheel, Tab: m.focused, Up: up, X: x, Y: msg.Y, Mod: int(msg.Mod)})
+	if s := m.screens[m.termID()]; !m.offLive() && s != nil && s.wantsWheel {
+		ox, oy := m.termOrigin()
+		x, y := max(msg.X-ox-m.gutter, 0), max(msg.Y-oy, 0)
+		m.send(protocol.Message{Type: protocol.TypeWheel, Tab: id, Up: up, X: x, Y: y, Mod: int(msg.Mod)})
 		return
 	}
 	if up {
@@ -110,13 +112,13 @@ func (m *Model) wheel(msg tea.MouseWheelMsg) {
 // scrollBy moves the view n lines further back (n < 0 towards the live
 // screen). In copy mode the cursor stays in view.
 func (m *Model) scrollBy(n int) {
-	s := m.screens[m.focused]
+	s := m.screens[m.termID()]
 	if s == nil {
 		return
 	}
 	sb := &m.scroll
 	if !sb.on {
-		*sb = newScrollback(m.focused)
+		*sb = newScrollback(m.termID())
 		sb.on, sb.top = true, m.screenTop()
 	}
 	sb.top = max(sb.top-n, s.dropped)
@@ -150,7 +152,7 @@ func (m *Model) screenChanged() {
 // window is the rows the window holds around the view: half a screen
 // either side of it.
 func (m *Model) window() (lo, hi int) {
-	_, tabH := m.tabArea()
+	_, tabH := m.termArea()
 	return m.scroll.top - tabH/2, m.scroll.top + tabH + tabH/2
 }
 
@@ -271,7 +273,7 @@ func (m *Model) historyFailed(id string) {
 // the scrolled-back view, or copy mode's frozen view with its selection,
 // panned sideways to keep copy mode's cursor in view.
 func (m *Model) tabRows(tabH int) []string {
-	s := m.screens[m.focused]
+	s := m.screens[m.termID()]
 	if !m.offLive() {
 		if s == nil {
 			return nil

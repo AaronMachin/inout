@@ -76,6 +76,7 @@ func (ts *Tabs) restore(records []store.TabRecord) {
 			return
 		}
 	}
+	ts.closeOrphanFloats()
 	ts.markDirty()
 }
 
