@@ -3,7 +3,7 @@
 This is a copy of `github.com/charmbracelet/x/vt` at
 `v0.1.2-0.20261201154430-9873cb51a918` (the newest commit on main when it was
 copied, 3 December 2026), used through a `replace` in InOut's go.mod. It
-differs from upstream in two places.
+differs from upstream in three places.
 
 ## Wide characters wrap whole at the end of a row
 
@@ -49,3 +49,29 @@ the first line ever pushed, which stays the same, so the server can hand
 out line numbers that don't shift.
 
 Covered by `TestScrollbackDropped` in this directory.
+
+## A UTF-8 character inside a title doesn't end it
+
+Files: `strutf8.go` (new), and in `emulator.go` the `str` field, `Write`
+calling `e.advance` instead of `e.parser.Advance`, and the OSC and DCS
+handlers calling `restoreNines` first.
+
+Why: the parser in `github.com/charmbracelet/x/ansi` treats a 0x9C byte in
+an OSC or DCS string as ST (the 8-bit string terminator), even when it is
+the middle byte of a UTF-8 character. Claude Code sets its title to things
+like "✳ Greeting reply", and "✳" is E2 9C B3, so the title ended after E2
+and " Greeting reply" was printed on the screen at the cursor, which sits
+in Claude Code's prompt. Claude Code doesn't know that text is there and
+draws a space by moving the cursor past it, so typing over it left a
+letter of the title wherever a space was typed ("okay,EI've gotait").
+
+The patch follows UTF-8 characters while the parser is in an OSC or DCS
+string, gives the parser a 0x9C that is inside one as 0x9D (which it keeps
+in the string), and puts 0x9C back in the string before it is handled. A
+0x9C that isn't inside a character still ends the string. SOS, PM and APC
+strings are left alone: the parser doesn't take UTF-8 in them at all.
+
+Covered by `TestStringKeepsUTF8WithByte9C` in this directory.
+
+Drop this patch once the parser stops ending strings on a 0x9C inside a
+UTF-8 character: run that test against the new upstream version first.

@@ -84,6 +84,10 @@ type Emulator struct {
 	// reference makes the emulator take no fast paths, for tests to compare
 	// them with the plain implementations.
 	reference bool
+
+	// str follows UTF-8 in the OSC or DCS string being read (InOut patch,
+	// see strutf8.go).
+	str stringUTF8
 }
 
 var _ Terminal = (*Emulator)(nil)
@@ -104,8 +108,15 @@ func NewEmulator(w, h int) *Emulator {
 		Execute:   t.handleControl,
 		HandleCsi: t.handleCsi,
 		HandleEsc: t.handleEsc,
-		HandleDcs: t.handleDcs,
-		HandleOsc: t.handleOsc,
+		// InOut patch: restoreNines, see strutf8.go.
+		HandleDcs: func(cmd ansi.Cmd, params ansi.Params, data []byte) {
+			t.restoreNines(data)
+			t.handleDcs(cmd, params, data)
+		},
+		HandleOsc: func(cmd int, data []byte) {
+			t.restoreNines(data)
+			t.handleOsc(cmd, data)
+		},
 		HandleApc: t.handleApc,
 		HandlePm:  t.handlePm,
 		HandleSos: t.handleSos,
@@ -322,7 +333,7 @@ func (e *Emulator) Write(p []byte) (n int, err error) {
 				}
 			}
 		}
-		e.parser.Advance(p[i])
+		e.advance(p[i]) // InOut patch, see strutf8.go
 		i++
 	}
 	// Flush the last cluster once the whole slice is written. Every sequence
