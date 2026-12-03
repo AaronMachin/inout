@@ -1,13 +1,13 @@
 ╭──────────────────────────╮╭─ 2 · stage 1 plan · ~/inout ─────────────────────────────────────────────────────────────╮
-│ InOut                    ││    6 > write the stage 1 plan, keep it to signatures and tests                           │
-│   1  zsh                 ││    5                                                                                     │
-│      idle · ~/inout      ││    4 ⏺ I'm using the writing-plans skill to create the implementation plan.              │
-│   2  stage 1 plan        ││    3                                                                                     │
-│      ~/inout             ││    2 ⏺ Read(docs/specs/inout-design.md)                                                  │
-│   3  日本語のメモ        ││    1   ⎿ Read 171 lines                                                                  │
-│      idle · ~/notes/日記 ││    7                                                                                     │
-│   4  make test           ││    1                                                                                     │
-│      running · ~/notes   ││    2                                                                                     │
+│▎ 1  zsh                  ││    6 > write the stage 1 plan, keep it to signatures and tests                           │
+│▎    idle · ~/inout       ││    5                                                                                     │
+│▎ 2  stage 1 plan         ││    4 ⏺ I'm using the writing-plans skill to create the implementation plan.              │
+│▎    ~/inout              ││    3                                                                                     │
+│▎ 3  日本語のメモ         ││    2 ⏺ Read(docs/specs/inout-design.md)                                                  │
+│▎    idle · ~/notes/日記  ││    1   ⎿ Read 171 lines                                                                  │
+│▎ 4  make test            ││    7                                                                                     │
+│▎    running · ~/notes    ││    1                                                                                     │
+│                          ││    2                                                                                     │
 │                          ││    3                                                                                     │
 │                          ││    4                                                                                     │
 │                          ││    5                                                                                     │
@@ -27,4 +27,4 @@
 │                          ││   19                                                                                     │
 │                          ││   20                                                                                     │
 ╰──────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────╯
- COPY   hjkl w b e f {} move  v V ctrl+v select  y copy  / n N search  q leave
+ COPY   hjkl w b e f {} move  v V ctrl+v select  y copy  / n N search  q leave                                InOut Term

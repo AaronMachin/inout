@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"image/color"
 	"strconv"
 	"strings"
@@ -11,19 +12,16 @@ import (
 	"github.com/AaronMachin/inout/internal/protocol"
 )
 
-// edgeCols is the width of the coloured edge down the left of each tab in the full bar.
-const edgeCols = 2
+// edgeCols is the width of the coloured edge down the left of each tab in the full bar,
+// and edgeGlyph what it is drawn with: a thin stripe.
+const edgeCols = 1
+const edgeGlyph = "▎"
 
 // floatMark ends the first row of a tab with a floating terminal in the full bar.
 const floatMark = " ⌗ "
 
-// barTitle is the row at the top of the full bar, and appTitleShort the
-// rail's.
-const barTitle, appTitleShort = "InOut", "IO"
-
 // tabBar draws the tab bar, barW columns by bodyH rows, border included: the
-// full bar, or a rail when barW is that narrow. Under the app's name each
-// tab takes two rows: its number and name, then its state and folder.
+// full bar, or a rail when barW is that narrow. Each tab takes two rows: its number and name, then its state and folder.
 func (m *Model) tabBar(barW, bodyH int) string {
 	if m.railShown() {
 		return m.rail(bodyH)
@@ -32,10 +30,10 @@ func (m *Model) tabBar(barW, bodyH int) string {
 	textW := inner - edgeCols
 	t := m.theme
 	base := lipgloss.NewStyle().Background(t.Surface)
-	out := []string{base.Foreground(t.Accent).Bold(true).Render(fit(" "+barTitle, inner))}
+	var out []string
 	rows := m.barRowsIn(bodyH)
 	sel := m.barSelection()
-	for i := m.barTop; i < len(m.tabs) && len(out)+1 <= rows; i++ {
+	for i := m.barTop; i < len(m.tabs) && len(out)+2 <= rows; i++ {
 		tab := m.tabs[i]
 		bg := base
 		if i == sel {
@@ -45,18 +43,20 @@ func (m *Model) tabBar(barW, bodyH int) string {
 		if tab.ID == m.focused {
 			name = name.Bold(true)
 		}
-		num := strconv.Itoa(i + 1)
+		// Numbers are right-aligned in the width of the highest, so names line up.
+		numW := len(strconv.Itoa(len(m.tabs)))
+		num := fmt.Sprintf("%*d", numW, i+1)
 		top := muted.Render(" "+num+"  ") + name.Render(tab.Name)
 		mark := ""
-		if m.floatFor(tab.ID) != "" && textW > ansi.StringWidth(floatMark)+len(num)+3 {
+		if m.floatFor(tab.ID) != "" && textW > ansi.StringWidth(floatMark)+numW+3 {
 			// The tab has a floating terminal.
 			mark = muted.Render(floatMark)
 		}
 		top = fitStyled(top, textW-ansi.StringWidth(mark), bg) + mark
-		edge := lipgloss.NewStyle().Background(m.projectColour(tab)).Render(strings.Repeat(" ", edgeCols))
-		out = append(out, edge+top, edge+fitStyled(m.tabDetail(tab, len(num)+3, textW, bg), textW, bg))
+		edge := bg.Foreground(m.projectColour(tab)).Render(strings.Repeat(edgeGlyph, edgeCols))
+		out = append(out, edge+top, edge+fitStyled(m.tabDetail(tab, numW+3, textW, bg), textW, bg))
 	}
-	for len(out) < rows+1 {
+	for len(out) < rows {
 		out = append(out, base.Render(strings.Repeat(" ", max(inner, 0))))
 	}
 	return m.barFrame(out)
@@ -107,9 +107,9 @@ func (m *Model) projectColour(tab protocol.TabInfo) color.Color {
 	return lipgloss.Color(tab.Colour)
 }
 
-// barRowsIn is how many rows inside the bar's border, under its title,
+// barRowsIn is how many rows inside the bar's border,
 // there are for tabs in a bar bodyH rows high.
-func (m *Model) barRowsIn(bodyH int) int { return max(bodyH-3, 0) }
+func (m *Model) barRowsIn(bodyH int) int { return max(bodyH-2, 0) }
 
 // barRows is barRowsIn for the window's bar.
 func (m *Model) barRows() int { return m.barRowsIn(m.bodyRows()) }

@@ -35,20 +35,19 @@ func (m *Model) railSpan(from, to int) int {
 	return rows
 }
 
-// rail draws the tab bar as a rail, bodyH rows with its border: the app's
-// initials, then a symbol per tab, the selected one marked with its
+// rail draws the tab bar as a rail, bodyH rows with its border: a symbol per tab, the selected one marked with its
 // project's colour, and a rule in the next project's colour between projects.
 func (m *Model) rail(bodyH int) string {
 	t := m.theme
 	base := lipgloss.NewStyle().Background(t.Surface)
 	rows := m.barRowsIn(bodyH)
 	sel := m.barSelection()
-	out := []string{base.Foreground(t.Accent).Bold(true).Render(fit(appTitleShort, railInner))}
-	for i := m.barTop; i < len(m.tabs) && len(out) < rows+1; i++ {
+	var out []string
+	for i := m.barTop; i < len(m.tabs) && len(out) < rows; i++ {
 		tab := m.tabs[i]
 		if i > m.barTop && m.newProject(i) {
 			out = append(out, base.Foreground(m.projectColour(tab)).Render(strings.Repeat("─", railInner)))
-			if len(out) == rows+1 {
+			if len(out) == rows {
 				break
 			}
 		}
@@ -64,7 +63,7 @@ func (m *Model) rail(bodyH int) string {
 		}
 		out = append(out, mark+style.Render(fit(railSymbol(tab.Kind), railInner-1)))
 	}
-	for len(out) < rows+1 {
+	for len(out) < rows {
 		out = append(out, base.Render(strings.Repeat(" ", railInner)))
 	}
 	return m.barFrame(out)

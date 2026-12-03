@@ -58,14 +58,14 @@ func TestRailDrawsARuleOnlyBetweenProjects(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, tabs)
 	h.press("ctrl+b", "R")
 	rows := barColumns(h, 4)
-	// Row 0 is the border and row 1 the app's initials; then a, b, rule, c.
-	if !strings.Contains(rows[2], "›") || !strings.Contains(rows[3], "›") || strings.Contains(rows[3], "─") {
+	// Row 0 is the border; then a, b, rule, c.
+	if !strings.Contains(rows[1], "›") || !strings.Contains(rows[2], "›") || strings.Contains(rows[2], "─") {
 		t.Errorf("no rule inside a project:\n%s", strings.Join(rows[:7], "\n"))
 	}
-	if !strings.Contains(rows[4], "─") {
+	if !strings.Contains(rows[3], "─") {
 		t.Errorf("a rule between the projects:\n%s", strings.Join(rows[:7], "\n"))
 	}
-	if !strings.Contains(rows[5], "✳") {
+	if !strings.Contains(rows[4], "✳") {
 		t.Errorf("the next project's tab follows the rule:\n%s", strings.Join(rows[:7], "\n"))
 	}
 }
@@ -75,11 +75,11 @@ func TestRailHighlightsTheFocusedTab(t *testing.T) {
 	h.press("ctrl+b", "R")
 	rows := h.view()
 	// The canvas merges attributes, so look for the accent, the selected background and bold before the symbol.
-	if row := rows[2]; !strings.Contains(row, "38;2;169;139;255") || !strings.Contains(row, ";1m›") {
+	if row := rows[1]; !strings.Contains(row, "38;2;169;139;255") || !strings.Contains(row, ";1m›") {
 		t.Errorf("the focused tab's symbol isn't bold in the accent colour: %q", row)
 	}
-	if strings.Contains(rows[4], "38;2;169;139;255") {
-		t.Errorf("an unfocused tab is highlighted: %q", rows[4])
+	if strings.Contains(rows[3], "38;2;169;139;255") {
+		t.Errorf("an unfocused tab is highlighted: %q", rows[3])
 	}
 }
 
@@ -90,7 +90,7 @@ func TestZoomLeavesNoBarAndRestoresWhichWasShowing(t *testing.T) {
 	if got := cols(t, h); got != 118 {
 		t.Errorf("zoomed, the tab is %d wide inside its frame, want 118", got)
 	}
-	for _, sym := range []string{"›", "✳", "InOut", "claude", "idle"} {
+	for _, sym := range []string{"›", "✳", "claude", "idle"} {
 		if strings.Contains(h.plain(), sym) {
 			t.Errorf("zoomed view still shows %q:\n%s", sym, h.plain())
 		}
@@ -185,16 +185,16 @@ func colourSeq(hex string) string {
 func TestFullBarTabsHaveAProjectColouredEdge(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	rows := h.view()
-	// Each tab is two rows below the border and the title; its first two columns after the bar's border are the edge.
+	// Each tab is two rows below the border; its first column after the bar's border is the edge, a thin bar in the project colour.
 	for i, want := range []string{"#7dcfff", "#e0af68", "#9ece6a"} {
-		for _, row := range rows[2+2*i : 4+2*i] {
-			if !strings.Contains(row, colourSeq(want)) {
+		for _, row := range rows[1+2*i : 3+2*i] {
+			if !strings.Contains(row, strings.Replace(colourSeq(want), "48;", "38;", 1)) {
 				t.Errorf("tab %d: no %s edge in %q", i+1, want, row)
 			}
 		}
 	}
-	if edge := string([]rune(ansi.Strip(rows[2]))[1:3]); edge != "  " {
-		t.Errorf("the edge is two columns of colour, not text: %q", edge)
+	if edge := string([]rune(ansi.Strip(rows[1]))[1:2]); edge != "▎" {
+		t.Errorf("the edge is one column of a thin bar: %q", edge)
 	}
 }
 
@@ -251,7 +251,7 @@ func TestFullBarRowsStayTheSameWidthWithWideNames(t *testing.T) {
 			t.Errorf("row %d is %d wide: %q", i, w, ansi.Strip(row))
 		}
 	}
-	if edge := string([]rune(ansi.Strip(strings.Split(h.m.tabBar(28, 29), "\n")[2]))[1:3]); edge != "  " {
+	if edge := string([]rune(ansi.Strip(strings.Split(h.m.tabBar(28, 29), "\n")[1]))[1:2]); edge != "▎" {
 		t.Errorf("edge %q", edge)
 	}
 }

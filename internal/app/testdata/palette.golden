@@ -1,13 +1,13 @@
 ╭──────────────────────────╮╭─ 2 · stage 1 plan · ~/inout ─────────────────────────────────────────────────────────────╮
-│ InOut                    ││> write the stage 1 plan, keep it to signatures and tests                                 │
-│   1  zsh                 ││                                                                                          │
-│      idle · ~/inout      ││⏺ I'm using the writing-plans skill to create the implementation plan.                    │
-│   2  stage 1 plan        ││                                                                                          │
-│      ~/inout             ││╭────────────────────────────────────────────────────────────────────────────────────────╮│
-│   3  日本語のメモ        │││ ❯                                                                                      ││
-│      idle · ~/notes/日記 │││ TABS                                                                                   ││
-│   4  make test           │││ 1  zsh                                                                           inout ││
-│      running · ~/notes   │││ 2  stage 1 plan                                                                  inout ││
+│▎ 1  zsh                  ││> write the stage 1 plan, keep it to signatures and tests                                 │
+│▎    idle · ~/inout       ││                                                                                          │
+│▎ 2  stage 1 plan         ││⏺ I'm using the writing-plans skill to create the implementation plan.                    │
+│▎    ~/inout              ││                                                                                          │
+│▎ 3  日本語のメモ         ││╭────────────────────────────────────────────────────────────────────────────────────────╮│
+│▎    idle · ~/notes/日記  │││ ❯                                                                                      ││
+│▎ 4  make test            │││ TABS                                                                                   ││
+│▎    running · ~/notes    │││ 1  zsh                                                                           inout ││
+│                          │││ 2  stage 1 plan                                                                  inout ││
 │                          │││ 3  日本語のメモ                                                                  notes ││
 │                          │││ 4  make test                                                                     notes ││
 │                          │││ ACTIONS                                                                                ││
@@ -27,4 +27,4 @@
 │                          ││                                                                                          │
 │                          ││                                                                                          │
 ╰──────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────╯
-Palette  ctrl+j/k move  tab section  enter go  esc close
+Palette  ctrl+j/k move  tab section  enter go  esc close                                                      InOut Term

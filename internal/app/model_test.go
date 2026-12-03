@@ -549,8 +549,8 @@ func TestSmallWindows(t *testing.T) {
 					t.Errorf("%v after %v: line %d is %d wide: %q", size, keys, i, ansi.StringWidth(l), ansi.Strip(l))
 				}
 			}
-			if strings.Contains(h.plain(), "InOut") || strings.Contains(h.plain(), "idle") {
-				t.Errorf("%v: drew the tab bar", size)
+			if strings.Contains(h.plain(), "idle") {
+				t.Errorf("%v: drew the tab bar:\n%s", size, h.plain())
 			}
 			h.press("esc")
 		}

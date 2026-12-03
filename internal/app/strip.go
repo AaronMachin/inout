@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // strip is the bottom row: what the app is waiting for, or the short hint
@@ -147,4 +148,21 @@ func shortKey(k string) string {
 		return k // a modifier with no sign: leave it whole
 	}
 	return out + parts[len(parts)-1]
+}
+
+// appLabel is the app's name, muted at the right end of the strip.
+const appLabel = "InOut Term"
+
+// stripRow is the strip as drawn, m.w wide, with the app's name at the
+// right end when there's room for it after the strip's own text and two
+// spaces; otherwise it's left out.
+func (m *Model) stripRow() string {
+	s := m.strip()
+	used := ansi.StringWidth(s)
+	label := ansi.StringWidth(appLabel)
+	if used+2+label > m.w {
+		return fit(s, m.w)
+	}
+	muted := lipgloss.NewStyle().Foreground(m.theme.Muted)
+	return s + strings.Repeat(" ", m.w-used-label) + muted.Render(appLabel)
 }

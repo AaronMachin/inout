@@ -61,7 +61,7 @@ func (m *Model) View() tea.View {
 	if m.mode == modeHelp {
 		layers = []*lipgloss.Layer{lipgloss.NewLayer(m.helpBox())}
 	}
-	layers = append(layers, lipgloss.NewLayer(fit(m.strip(), m.w)).Y(m.h-1).Z(1))
+	layers = append(layers, lipgloss.NewLayer(m.stripRow()).Y(m.h-1).Z(1))
 	if m.mode == modePrefix && m.popupShown {
 		x, y, _, _ := m.popupRect()
 		layers = append(layers, lipgloss.NewLayer(m.popup()).X(x).Y(y).Z(2))

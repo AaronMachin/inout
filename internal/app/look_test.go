@@ -134,15 +134,14 @@ func TestLookMain(t *testing.T) {
 	th := theme.Default()
 	pink, blue := lipgloss.Color("#ff7eb6"), lipgloss.Color("#7dcfff")
 	buf := screenOfView(h)
-	x, y := at(t, h, "InOut")
-	wantCell(t, buf, "the app's name", x, y, th.Accent, th.Surface)
+	var x, y int
 	wantCell(t, buf, "the bar's border", 0, 0, th.Border, nil)
 	x, y = at(t, h, "2  stage 1 plan")
 	wantCell(t, buf, "the selected tab's number", x, y, th.Muted, th.Selected)
 	wantCell(t, buf, "the selected tab's name", x+3, y, th.Text, th.Selected)
-	wantCell(t, buf, "the selected tab's edge", 1, y, nil, pink)
+	wantCell(t, buf, "the selected tab's edge", 1, y, pink, th.Selected)
 	_, y = at(t, h, "日本語のメモ")
-	wantCell(t, buf, "the other project's edge", 1, y, nil, blue)
+	wantCell(t, buf, "the other project's edge", 1, y, blue, th.Surface)
 	x, y = at(t, h, "running")
 	wantCell(t, buf, "a running shell", x, y, th.Running, th.Surface)
 	x, y = at(t, h, "idle")
@@ -213,7 +212,6 @@ func TestLookRail(t *testing.T) {
 	h.press("ctrl+b", "R")
 	golden(t, h, "rail")
 	buf := screenOfView(h)
-	wantCell(t, buf, "the app's initials", 1, 1, theme.Default().Accent, nil)
 	wantCell(t, buf, "the frame beside the rail", 4, 0, lipgloss.Color("#ff7eb6"), nil)
 }
 
