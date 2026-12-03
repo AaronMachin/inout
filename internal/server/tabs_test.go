@@ -553,7 +553,9 @@ func TestTabsOutsideGitIsNotAProject(t *testing.T) {
 }
 
 func TestSlowProjectLookupHoldsUpNeitherOutputNorDetach(t *testing.T) {
-	setup(t)
+	dir := setup(t)
+	// DetachAll leaves the holder running, so CloseAll can't stop it.
+	t.Cleanup(func() { killHolders(dir) })
 	ts := NewTabs(settings.Settings{Shell: "/bin/sh", Scrollback: 1000})
 	release := make(chan struct{})
 	ts.rootOf = func(dir string) (string, bool) { <-release; return "", true }
@@ -576,7 +578,9 @@ func TestSlowProjectLookupHoldsUpNeitherOutputNorDetach(t *testing.T) {
 }
 
 func TestLookupFinishingAfterDetachWritesNothing(t *testing.T) {
-	setup(t)
+	dir := setup(t)
+	// DetachAll leaves the holder running, so CloseAll can't stop it.
+	t.Cleanup(func() { killHolders(dir) })
 	ts := NewTabs(settings.Settings{Shell: "/bin/sh", Scrollback: 1000})
 	repo := repoIn(t, "late")
 	started, release := make(chan struct{}), make(chan struct{})

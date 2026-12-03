@@ -273,7 +273,10 @@ func TestRestartKeepsProgramAndHistory(t *testing.T) {
 	srv := runServer(t, dir)
 	c := dial(t)
 	c.hello()
-	id := c.newTab("command", "sh", "-c", "echo pid $$; for i in $(seq 1 400); do echo line $i; sleep 0.01; done; sleep 10")
+	// About 2 s of output, so the restart lands while it streams, then a
+	// last line to wait for with plenty of headroom.
+	id := c.newTab("command", "sh", "-c",
+		"echo pid $$; seq 1 400 | while read i; do echo line $i; [ $((i % 20)) = 0 ] && sleep 0.1; done; echo finished; sleep 30")
 	c.show(id, 80, 24, id)
 	c.waitScreen(id, "the program's pid", func(rows []string) bool { return programPID(rows) != 0 })
 	pid := programPID(c.screenText(id))
@@ -294,7 +297,7 @@ func TestRestartKeepsProgramAndHistory(t *testing.T) {
 		t.Fatalf("program %d is no longer running", pid)
 	}
 	c.show(id, 80, 24, id)
-	c.waitScreen(id, "line 400", func(rows []string) bool { return hasRow(rows, "line 400") })
+	eventually(t, 30*time.Second, "finished", func() bool { return hasRow(c.screenText(id), "finished") })
 	c.send(protocol.Message{Type: protocol.TypeHistory, ID: "h", Tab: id, Count: 2000, Plain: true})
 	h := c.next("the history reply", func(m protocol.Message) bool { return m.Type == protocol.TypeHistory && m.ID == "h" })
 	if got := programPID(plainTexts(h.PlainLines)); got != pid {
