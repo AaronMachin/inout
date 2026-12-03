@@ -58,13 +58,10 @@ Plan: `docs/superpowers/plans/2026-12-02-stage-1-terminal.md`.
 
 - *(new)* Split panes, like a tiling window manager. Any two or more existing tabs can share the screen. Drag a tab from the tab bar onto the screen and drop it on the half or edge you want (the drop area lights up), or press the prefix then `s`, pick a tab from a list like the palette, and choose a side with `h`/`j`/`k`/`l` or the arrows. Move between panes with the prefix then `h`/`j`/`k`/`l`, resize, swap two panes, and zoom one to the full screen and back. Taking a tab out of the layout leaves it running as a normal tab. Each pane is just a tab, so the tab bar shows which tabs are in the layout on screen.
 - *(new)* A home screen for a new window or after the last tab closes: recent sessions to resume, what's in Asks, open decisions per project, and the most used keys.
-
-- *(new, to shape)* A message board per project for Claude sessions, like a small forum: a session posts what it's doing or found, others in the same project read and reply, through `inout mcp` tools (post, read new, reply). A can read it too. What it's mainly for is still to settle (see Open Questions).
+- *(new)* A message board per project for Claude sessions, mainly for sessions talking to each other: one posts "changing UserResource's fields, hold off on its tests", and every other session in the project is told about it at its next turn without having to ask (through `inout hook`). A team of sessions working on one piece of work uses it as their channel. Sessions post, read and reply through `inout mcp`, and A can read it in InOut too.
 
 ## Open Questions
 
 - Which tabs Claude may read and type into through `inout mcp`.
 
 - Where the context window figure for live Claude rows comes from. Claude Code's status line gets it; whether a hook or the transcript does too needs checking before stage 2 is planned.
-
-- What the project message board is mainly for: sessions coordinating with each other ("I'm changing protocol.go, hold off"), a record A reads, or both. The answer decides whether a session gets told about new posts as they arrive or only reads them when it asks.
