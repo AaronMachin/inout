@@ -31,6 +31,7 @@ const (
 	Float          Action = "float"
 	Detach         Action = "detach"
 	QuitAll        Action = "quit-all"
+	Help           Action = "help"
 
 	// SendToTab sends the key to the tab: the prefix pressed twice, or a
 	// direct key pressed after the prefix.
@@ -58,8 +59,8 @@ var labels = map[Action]string{
 	NewClaudeTab:   "New Claude tab",
 	NextTab:        "Next tab",
 	PrevTab:        "Previous tab",
-	MoveTabEarlier: "Move tab earlier",
-	MoveTabLater:   "Move tab later",
+	MoveTabEarlier: "Move tab up",
+	MoveTabLater:   "Move tab down",
 	CloseTab:       "Close tab",
 	RenameTab:      "Rename tab",
 	CopyMode:       "Copy mode",
@@ -70,6 +71,7 @@ var labels = map[Action]string{
 	Float:          "Floating terminal",
 	Detach:         "Detach",
 	QuitAll:        "Quit InOut",
+	Help:           "Help",
 	SendToTab:      "Send the key to the tab",
 }
 
@@ -90,7 +92,7 @@ func All() []Action {
 	for n := 1; n <= 9; n++ {
 		out = append(out, GoToTab(n))
 	}
-	return append(out, CloseTab, RenameTab, CopyMode, TabBar, Palette, Float, Rail, Zoom, Detach, QuitAll)
+	return append(out, CloseTab, RenameTab, CopyMode, TabBar, Palette, Float, Rail, Zoom, Help, Detach, QuitAll)
 }
 
 // defaultDirect is each action's direct keys, in the order the strip lists them.
@@ -99,15 +101,38 @@ var defaultDirect = []struct {
 	keys   []string
 	short  string // the strip's label
 }{
-	{Float, []string{`ctrl+\`}, "floating terminal"},
+	{Float, []string{`ctrl+\`}, "float"},
 	{NewTab, []string{"ctrl+t"}, "new"},
 	{NextTab, []string{"ctrl+shift+n"}, "next"},
 	{PrevTab, []string{"ctrl+shift+p"}, "previous"},
-	{MoveTabEarlier, []string{"ctrl+alt+left", "ctrl+alt+up"}, "move up"},
-	{MoveTabLater, []string{"ctrl+alt+right", "ctrl+alt+down"}, "move down"},
+	{MoveTabEarlier, []string{"ctrl+shift+k"}, "move tab up"},
+	{MoveTabLater, []string{"ctrl+shift+j"}, "move tab down"},
 	{CopyMode, []string{"ctrl+x"}, "copy"},
 	{TabBar, []string{"ctrl+shift+b"}, "tab bar"},
 	{Palette, []string{"ctrl+alt+p"}, "palette"},
+	// Terminals name ctrl+shift+/ differently: as typed, or as the ? it makes.
+	{Help, []string{"ctrl+shift+?", "ctrl+?", "ctrl+shift+/"}, "help"},
+}
+
+// groupOf is the strip group each action's direct key shows in. An action
+// that isn't here shows after the groups, with no title.
+var groupOf = map[Action]string{
+	NewTab: "Tabs", NewClaudeTab: "Tabs", NextTab: "Tabs", PrevTab: "Tabs",
+	MoveTabEarlier: "Tabs", MoveTabLater: "Tabs", CloseTab: "Tabs", RenameTab: "Tabs",
+	Float: "View", CopyMode: "View", TabBar: "View", Palette: "View", Rail: "View", Zoom: "View",
+}
+
+// groupOrder is the order the strip shows its groups in.
+var groupOrder = []string{"Tabs", "View", ""}
+
+// pairs are two actions the strip shows as one hint when both have keys,
+// such as ctrl+shift+n/p next/prev.
+var pairs = []struct {
+	first, second Action
+	short         string
+}{
+	{NextTab, PrevTab, "next/prev"},
+	{MoveTabEarlier, MoveTabLater, "move up/down"},
 }
 
 // afterPrefix is the keys after the prefix, grouped as the popup shows them.
@@ -138,6 +163,7 @@ var afterPrefix = []struct {
 		{"z", []string{"z"}, Zoom},
 		{"d", []string{"d"}, Detach},
 		{"Q", []string{"Q"}, QuitAll},
+		{"?", []string{"?"}, Help},
 		{"", nil, SendToTab}, // the prefix key itself, and any direct key
 	}},
 }
@@ -272,13 +298,78 @@ func (km Keymap) KeyFor(a Action) string {
 // Hint is one key the strip shows, with a short label.
 type Hint struct{ Key, Label string }
 
-// Hints is what the strip shows outside any mode: the prefix, then each
-// action's first direct key.
-func (km Keymap) Hints() []Hint {
-	out := []Hint{{km.prefix, "commands"}}
+// HintGroup is one group of the strip's hints, such as Tabs. The last
+// group has no title.
+type HintGroup struct {
+	Title string
+	Hints []Hint
+}
+
+// HintGroups is the direct keys as the strip groups them: Tabs, View, then
+// anything else, with next/prev and move up/down each shown as one hint.
+// The prefix isn't in it.
+func (km Keymap) HintGroups() []HintGroup {
+	keyOf := map[Action]string{}
+	var acts []Action
 	for _, d := range km.order {
 		if len(d.keys) > 0 && km.direct[d.keys[0]] == d.action {
-			out = append(out, Hint{d.keys[0], d.short})
+			keyOf[d.action] = d.keys[0]
+			acts = append(acts, d.action)
+		}
+	}
+	short := map[Action]string{}
+	for _, d := range km.order {
+		short[d.action] = d.short
+	}
+	merged := map[Action]bool{} // the second of a pair shown with the first
+	label := map[Action]string{}
+	for _, p := range pairs {
+		a, b := keyOf[p.first], keyOf[p.second]
+		if a == "" || b == "" || groupOf[p.first] != groupOf[p.second] {
+			continue
+		}
+		keyOf[p.first], label[p.first], merged[p.second] = joinKeys(a, b), p.short, true
+	}
+	var out []HintGroup
+	for _, title := range groupOrder {
+		g := HintGroup{Title: title}
+		for _, a := range acts {
+			if groupOf[a] != title || merged[a] {
+				continue
+			}
+			l := label[a]
+			if l == "" {
+				l = short[a]
+			}
+			g.Hints = append(g.Hints, Hint{keyOf[a], l})
+		}
+		if len(g.Hints) > 0 {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// joinKeys writes two keys as one: ctrl+shift+n and ctrl+shift+p are
+// ctrl+shift+n/p, and keys with different modifiers are joined whole.
+func joinKeys(a, b string) string {
+	ai, bi := strings.LastIndex(a, "+"), strings.LastIndex(b, "+")
+	if ai >= 0 && bi >= 0 && a[:ai] == b[:bi] && ai+1 < len(a) && bi+1 < len(b) {
+		return a + "/" + b[bi+1:]
+	}
+	return a + "/" + b
+}
+
+// DirectKeys is every action with a direct key, in strip order, each with
+// its first key, for the help page.
+func (km Keymap) DirectKeys() []PopupItem {
+	var out []PopupItem
+	for _, d := range km.order {
+		for _, k := range d.keys {
+			if km.direct[k] == d.action {
+				out = append(out, PopupItem{k, d.action.Label()})
+				break
+			}
 		}
 	}
 	return out

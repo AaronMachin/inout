@@ -30,7 +30,7 @@ func cols(t *testing.T, h *harness) int {
 func TestRailIsFourColumnsWithOneSymbolPerTab(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	h.srv.take()
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	if got := cols(t, h); got != 114 {
 		t.Fatalf("the tab is %d columns wide beside a rail and inside its frame, want 114", got)
 	}
@@ -56,7 +56,7 @@ func TestRailDrawsARuleOnlyBetweenProjects(t *testing.T) {
 		{ID: "c", Name: "c", Kind: "claude", Project: "/p/two", Colour: "#e0af68", Order: 2},
 	}
 	h := start(t, testSettings(t), 120, 30, tabs)
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	rows := barColumns(h, 4)
 	// Row 0 is the border and row 1 the app's initials; then a, b, rule, c.
 	if !strings.Contains(rows[2], "›") || !strings.Contains(rows[3], "›") || strings.Contains(rows[3], "─") {
@@ -72,7 +72,7 @@ func TestRailDrawsARuleOnlyBetweenProjects(t *testing.T) {
 
 func TestRailHighlightsTheFocusedTab(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	rows := h.view()
 	// The canvas merges attributes, so look for the accent, the selected background and bold before the symbol.
 	if row := rows[2]; !strings.Contains(row, "38;2;169;139;255") || !strings.Contains(row, ";1m›") {
@@ -86,7 +86,7 @@ func TestRailHighlightsTheFocusedTab(t *testing.T) {
 func TestZoomLeavesNoBarAndRestoresWhichWasShowing(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	h.srv.take()
-	h.press("ctrl+space", "z")
+	h.press("ctrl+b", "z")
 	if got := cols(t, h); got != 118 {
 		t.Errorf("zoomed, the tab is %d wide inside its frame, want 118", got)
 	}
@@ -98,14 +98,14 @@ func TestZoomLeavesNoBarAndRestoresWhichWasShowing(t *testing.T) {
 	if !strings.HasPrefix(h.plain(), "╭─ 1 · zsh") {
 		t.Errorf("zoomed, the frame starts at the window's edge:\n%s", h.plain())
 	}
-	h.press("ctrl+space", "z")
+	h.press("ctrl+b", "z")
 	if got := cols(t, h); got != 90 {
 		t.Errorf("unzoomed with the full bar, the tab is %d wide, want 90", got)
 	}
 
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	h.srv.take()
-	h.press("ctrl+space", "z", "ctrl+space", "z")
+	h.press("ctrl+b", "z", "ctrl+b", "z")
 	shows := 0
 	var last protocol.Message
 	for _, m := range h.srv.take() {
@@ -138,12 +138,12 @@ func TestNarrowWindowsGetARailOrNothing(t *testing.T) {
 
 func TestRailChoiceStaysThroughResizes(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	h.update(tea.WindowSizeMsg{Width: 140, Height: 30})
 	if got := cols(t, h); got != 134 {
 		t.Errorf("a wide window keeps the rail the user chose: tab %d wide", got)
 	}
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	if got := cols(t, h); got != 110 {
 		t.Errorf("choosing rail again goes back to the full bar: tab %d wide", got)
 	}
@@ -152,23 +152,23 @@ func TestRailChoiceStaysThroughResizes(t *testing.T) {
 func TestRailAndZoomSendNothingWhenTheSizeIsTheSame(t *testing.T) {
 	h := start(t, testSettings(t), 50, 20, threeTabs) // too narrow for any bar
 	h.srv.take()
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	h.srv.none(t, protocol.TypeShow)
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	h.srv.none(t, protocol.TypeShow)
-	h.press("ctrl+space", "z")
+	h.press("ctrl+b", "z")
 	h.srv.none(t, protocol.TypeShow)
-	h.press("ctrl+space", "z")
+	h.press("ctrl+b", "z")
 	h.srv.none(t, protocol.TypeShow)
 	h = start(t, testSettings(t), 80, 20, threeTabs) // a rail already
 	h.srv.take()
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	h.srv.none(t, protocol.TypeShow)
 }
 
 func TestKeysStillGoToTheTabWhenZoomed(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
-	h.press("ctrl+space", "z")
+	h.press("ctrl+b", "z")
 	h.srv.take()
 	h.press("x")
 	if k := h.srv.last(t, protocol.TypeKey); k.Tab != "a" || k.Key.Text != "x" {
@@ -204,7 +204,7 @@ func TestTabBorderTakesTheActiveProjectColour(t *testing.T) {
 	if !strings.Contains(h.view()[0], fg) {
 		t.Errorf("the frame beside the terminal isn't in the focused tab's project colour")
 	}
-	h.press("ctrl+space", "2")
+	h.press("ctrl+b", "2")
 	fg = strings.Replace(colourSeq("#e0af68"), "48;", "38;", 1)
 	if !strings.Contains(h.view()[0], fg) {
 		t.Errorf("after moving to tab 2 the frame should take its project colour")
@@ -218,8 +218,8 @@ func TestRailScrollsToTheSelection(t *testing.T) {
 	}
 	tabs[19].Kind = "claude"
 	h := start(t, testSettings(t), 120, testWinH, tabs)
-	h.press("ctrl+space", "R", "ctrl+space", "9")
-	h.press("ctrl+space", "b", "G")
+	h.press("ctrl+b", "R", "ctrl+b", "9")
+	h.press("ctrl+b", "b", "G")
 	if !strings.Contains(strings.Join(barColumns(h, 4), "\n"), "✳") {
 		t.Errorf("the selected last tab scrolls into view:\n%s", h.plain())
 	}
@@ -232,7 +232,7 @@ func TestRailSymbolsAreOneCellWide(t *testing.T) {
 		}
 	}
 	h := start(t, testSettings(t), 120, 30, threeTabs)
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	for i, row := range strings.Split(h.m.tabBar(4, 29), "\n") {
 		if w := ansi.StringWidth(row); w != 4 {
 			t.Errorf("rail row %d is %d wide", i, w)

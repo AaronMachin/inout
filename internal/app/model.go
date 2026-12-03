@@ -50,6 +50,7 @@ const (
 	modeRename              // typing a tab's new name
 	modeCopy                // copy mode: moving through the frozen view, selecting
 	modePalette             // the command palette is open
+	modeHelp                // the help page shows
 )
 
 type linkState int
@@ -110,7 +111,8 @@ type Model struct {
 	pendingCopy *copyJob // a copy waiting for history rows
 	find        *findJob // a search waiting for history rows
 
-	palette *palette // the command palette, while it's open
+	palette *palette  // the command palette, while it's open
+	help    *helpPage // the help page, while it shows
 
 	railChosen  bool                // the user chose the rail (for this window's life)
 	zoomed      bool                // only the tab and the strip show
@@ -173,8 +175,15 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	case tea.MouseWheelMsg:
+		if m.mode == modeHelp {
+			m.helpWheel(msg.Button == tea.MouseWheelUp)
+			return nil
+		}
 		m.wheel(msg)
 	case tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		if m.mode == modeHelp {
+			return nil
+		}
 		m.mouse(msg.(tea.MouseMsg))
 	case tea.PasteMsg:
 		switch {
@@ -187,6 +196,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		case m.mode == modeCopy:
 			if m.copy.search != nil {
 				m.copy.search.Insert(msg.Content)
+			}
+		case m.mode == modeHelp:
+			if m.help.search != nil {
+				m.help.search.Insert(msg.Content)
 			}
 		case m.mode == modeTabBar || m.mode == modeConfirm:
 			// Nowhere to put it: drop it and go back to the tab.

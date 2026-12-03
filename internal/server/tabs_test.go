@@ -217,6 +217,15 @@ func TestNewKinds(t *testing.T) {
 		t.Fatalf("claude ran with %q", args[0])
 	}
 
+	resumed, err := ts.New("command", dir, "", []string{"claude", "--resume", "sess-9", "resume"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := resumed.Record; r.Kind != "claude" || r.ClaudeSession != "sess-9" ||
+		!reflect.DeepEqual(r.Argv, []string{"claude", "--resume", "sess-9", "resume"}) {
+		t.Fatalf("resumed record %+v", r)
+	}
+
 	named, err := ts.New("command", dir, "logs", []string{"sleep", "60"})
 	if err != nil {
 		t.Fatal(err)

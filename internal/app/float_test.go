@@ -98,7 +98,7 @@ func TestChangingTabWhileFloatShowsMakesItsFloat(t *testing.T) {
 	openFloat(t, h)
 	h.srv.take()
 	// Go to tab 2 counts tabs, not floats, and takes the float along.
-	h.press("ctrl+space", "2")
+	h.press("ctrl+b", "2")
 	if n := h.srv.last(t, protocol.TypeNew); n.FloatOf != "b" {
 		t.Fatalf("going to tab 2 sent %+v, want new with floatOf b", n)
 	}
@@ -151,12 +151,12 @@ func TestTabBarListsOwnersAndMarksTheirFloats(t *testing.T) {
 func TestPrefixThenFloatKeySendsItToTheTerminal(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	h.srv.take()
-	h.press("ctrl+space", `ctrl+\`)
+	h.press("ctrl+b", `ctrl+\`)
 	if k := h.srv.last(t, protocol.TypeKey); k.Tab != "a" || k.Key.Code != '\\' || tea.KeyMod(k.Key.Mod) != tea.ModCtrl {
 		t.Fatalf("sent %+v", k)
 	}
 	openFloat(t, h)
-	h.press("ctrl+space", `ctrl+\`)
+	h.press("ctrl+b", `ctrl+\`)
 	if k := h.srv.last(t, protocol.TypeKey); k.Tab != "fa" || k.Key.Code != '\\' {
 		t.Fatalf("with the float showing, sent %+v", k)
 	}
@@ -385,7 +385,7 @@ func TestCloseTabWithTheFloatShowingClosesTheFloat(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	openFloat(t, h)
 	h.srv.take()
-	h.press("ctrl+space", "x")
+	h.press("ctrl+b", "x")
 	if c := h.srv.last(t, protocol.TypeClose); c.Tab != "fa" {
 		t.Fatalf("closed %q, want the float", c.Tab)
 	}
@@ -400,7 +400,7 @@ func TestCloseTabWithTheFloatShowingClosesTheFloat(t *testing.T) {
 	openFloat(t, h)
 	h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: withFloats(busy)})
 	h.srv.take()
-	h.press("ctrl+space", "x")
+	h.press("ctrl+b", "x")
 	h.srv.none(t, protocol.TypeClose)
 	if !strings.Contains(h.plain(), "Close ⌗ 1 zsh? y/n") {
 		t.Fatalf("no question:\n%s", h.plain())

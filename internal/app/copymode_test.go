@@ -233,7 +233,7 @@ func TestCopyModeStripListsTheKeys(t *testing.T) {
 func TestPrefixBracketStartsCopyMode(t *testing.T) {
 	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
-	h.copyKeys("ctrl+space", "[")
+	h.copyKeys("ctrl+b", "[")
 	if h.m.mode != modeCopy {
 		t.Fatal("prefix [ didn't start copy mode")
 	}
@@ -277,7 +277,7 @@ func TestPasteInCopyModeIsDropped(t *testing.T) {
 }
 
 func TestCopyModeStartsWhereTheViewIs(t *testing.T) {
-	for _, keys := range [][]string{{"ctrl+x"}, {"ctrl+space", "["}} {
+	for _, keys := range [][]string{{"ctrl+x"}, {"ctrl+b", "["}} {
 		h := start(t, testSettings(t), 120, testWinH, threeTabs)
 		h.fill(numbered(50), protocol.Cursor{Y: 8})
 		for range 4 {

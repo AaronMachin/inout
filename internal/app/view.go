@@ -58,6 +58,9 @@ func (m *Model) View() tea.View {
 			lipgloss.NewLayer(m.paletteBox()).X(x).Y(y).Z(2),
 		}
 	}
+	if m.mode == modeHelp {
+		layers = []*lipgloss.Layer{lipgloss.NewLayer(m.helpBox())}
+	}
 	layers = append(layers, lipgloss.NewLayer(fit(m.strip(), m.w)).Y(m.h-1).Z(1))
 	if m.mode == modePrefix && m.popupShown {
 		x, y, _, _ := m.popupRect()
@@ -81,6 +84,12 @@ func (m *Model) cursor() *tea.Cursor {
 	}
 	if m.mode == modePalette {
 		return m.paletteCursor()
+	}
+	if m.mode == modeHelp {
+		if s := m.help.search; s != nil {
+			return tea.NewCursor(min(1+s.Cursor(), m.w-1), m.h-1)
+		}
+		return nil
 	}
 	if m.mode == modeConfirm || m.mode == modeTabBar {
 		return nil

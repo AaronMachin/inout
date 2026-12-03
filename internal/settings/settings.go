@@ -37,14 +37,14 @@ func defaults() Settings {
 		shell = "/bin/zsh"
 	}
 	return Settings{
-		Prefix:      "ctrl+space",
+		Prefix:      "ctrl+b",
 		Shell:       shell,
 		Scrollback:  10000,
 		View:        []string{"nvim", "-R"},
 		Edit:        []string{"nvim"},
 		Keys:        map[string]string{},
 		Vim:         true,
-		KeyPopup:    KeyPopup{Corner: "bottom-right", DelayMs: 300},
+		KeyPopup:    KeyPopup{Corner: "bottom-left", DelayMs: 300},
 		LineNumbers: "copy",
 	}
 }

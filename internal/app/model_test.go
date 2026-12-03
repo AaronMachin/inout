@@ -221,7 +221,7 @@ func TestDirectKeys(t *testing.T) {
 		t.Fatalf("shift+enter: %+v", k.Key)
 	}
 
-	h.press("ctrl+alt+up")
+	h.press("ctrl+shift+k")
 	if mv := h.srv.last(t, protocol.TypeMove); mv.Tab != "c" || mv.To != 1 {
 		t.Fatalf("move earlier: %+v", mv)
 	}
@@ -242,7 +242,7 @@ func TestVimKeysGoToTheTab(t *testing.T) {
 
 func TestNewTabTakesFocus(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
-	h.press("ctrl+space", "c")
+	h.press("ctrl+b", "c")
 	if n := h.srv.last(t, protocol.TypeNew); n.Kind != "claude" {
 		t.Fatalf("prefix c: %+v", n)
 	}
@@ -262,35 +262,35 @@ func TestNewTabTakesFocus(t *testing.T) {
 func TestPrefixKeys(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	h.srv.take()
-	h.press("ctrl+space", "3")
+	h.press("ctrl+b", "3")
 	if s := h.srv.last(t, protocol.TypeShow); s.Focused != "c" {
 		t.Fatalf("prefix 3: %+v", s)
 	}
-	h.press("ctrl+space", "ctrl+space")
-	if k := h.srv.last(t, protocol.TypeKey); k.Key.Code != tea.KeySpace || tea.KeyMod(k.Key.Mod) != tea.ModCtrl {
+	h.press("ctrl+b", "ctrl+b")
+	if k := h.srv.last(t, protocol.TypeKey); k.Key.Code != 'b' || tea.KeyMod(k.Key.Mod) != tea.ModCtrl {
 		t.Fatalf("the prefix twice sends the prefix: %+v", k)
 	}
-	h.press("ctrl+space", "ctrl+x")
+	h.press("ctrl+b", "ctrl+x")
 	if k := h.srv.last(t, protocol.TypeKey); k.Key.Code != 'x' || tea.KeyMod(k.Key.Mod) != tea.ModCtrl {
 		t.Fatalf("a direct key after the prefix goes to the tab: %+v", k)
 	}
-	h.press("ctrl+space", "ctrl+t")
+	h.press("ctrl+b", "ctrl+t")
 	h.srv.none(t, protocol.TypeNew)
-	h.press("ctrl+space", "g", "j")
+	h.press("ctrl+b", "g", "j")
 	if k := h.srv.last(t, protocol.TypeKey); k.Key.Text != "j" {
 		t.Fatalf("an unknown key after the prefix does nothing, and the next key goes to the tab: %+v", k)
 	}
-	if quits(h.press("ctrl+space", "d")) == false {
+	if quits(h.press("ctrl+b", "d")) == false {
 		t.Fatal("prefix d detaches")
 	}
 }
 
 func TestCloseAsksWhenRunning(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
-	h.press("ctrl+space", "2")
+	h.press("ctrl+b", "2")
 	h.srv.take()
 
-	h.press("ctrl+space", "x")
+	h.press("ctrl+b", "x")
 	if !strings.Contains(h.plain(), "Close claude? y/n") {
 		t.Fatalf("no confirmation:\n%s", h.plain())
 	}
@@ -300,13 +300,13 @@ func TestCloseAsksWhenRunning(t *testing.T) {
 		t.Fatal("n should cancel")
 	}
 
-	h.press("ctrl+space", "x", "y")
+	h.press("ctrl+b", "x", "y")
 	if c := h.srv.last(t, protocol.TypeClose); c.Tab != "b" {
 		t.Fatalf("y: %+v", c)
 	}
 
 	// A tab with nothing running closes straight away.
-	h.press("ctrl+space", "1", "ctrl+space", "x")
+	h.press("ctrl+b", "1", "ctrl+b", "x")
 	if c := h.srv.last(t, protocol.TypeClose); c.Tab != "a" {
 		t.Fatalf("idle close: %+v", c)
 	}
@@ -315,7 +315,7 @@ func TestCloseAsksWhenRunning(t *testing.T) {
 func TestQuitAllAsksThenShutsDown(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	h.srv.take()
-	h.press("ctrl+space", "Q")
+	h.press("ctrl+b", "Q")
 	if !strings.Contains(h.plain(), "Close every tab and stop InOut? y/n") {
 		t.Fatalf("no confirmation:\n%s", h.plain())
 	}
@@ -328,7 +328,7 @@ func TestQuitAllAsksThenShutsDown(t *testing.T) {
 func TestRename(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	h.srv.take()
-	h.press("ctrl+space", "r", "backspace", "backspace", "backspace")
+	h.press("ctrl+b", "r", "backspace", "backspace", "backspace")
 	for _, r := range "work" {
 		h.press(string(r))
 	}
@@ -375,7 +375,7 @@ func TestPopupAfterDelay(t *testing.T) {
 	h.server(screenOf("a", 29, map[int]string{0: "\x1b[31mred prompt\x1b[m $", 28: "last row of the screen"}))
 	before := h.view()
 
-	cmd := h.press("ctrl+space")
+	cmd := h.press("ctrl+b")
 	if strings.Contains(h.plain(), "New Claude tab") {
 		t.Fatal("the popup drew before the delay")
 	}
@@ -416,7 +416,7 @@ func TestPrefixInsideDelayNeverDrawsPopup(t *testing.T) {
 	s := testSettings(t)
 	s.KeyPopup.DelayMs = 5
 	h := start(t, s, 120, 30, threeTabs)
-	cmd := h.press("ctrl+space")
+	cmd := h.press("ctrl+b")
 	h.press("t")
 	h.srv.last(t, protocol.TypeNew)
 	h.update(cmd())
@@ -424,9 +424,9 @@ func TestPrefixInsideDelayNeverDrawsPopup(t *testing.T) {
 		t.Fatal("the popup drew after the key it was waiting for")
 	}
 	// A late timer from one prefix doesn't open the popup for the next.
-	cmd = h.press("ctrl+space")
+	cmd = h.press("ctrl+b")
 	h.press("esc")
-	cmd2 := h.press("ctrl+space")
+	cmd2 := h.press("ctrl+b")
 	h.update(cmd())
 	if strings.Contains(h.plain(), "New Claude tab") {
 		t.Fatal("an old timer opened the popup")
@@ -443,14 +443,15 @@ func TestPopupCorners(t *testing.T) {
 			s := testSettings(t)
 			s.KeyPopup.Corner, s.KeyPopup.DelayMs = corner, 0
 			h := start(t, s, 120, 30, threeTabs)
-			h.press("ctrl+space")
+			h.press("ctrl+b")
 			x, y, w, ht := h.m.popupRect()
 			const tabX, tabY, tabW, tabH = 29, 1, 90, 27 // inside the frame
 			left, top := x == tabX+1, y == tabY+1
 			right, bottom := x+w == tabX+tabW-1, y+ht == tabY+tabH-1
 			want := map[string]bool{
 				"top-left": left && top, "top-right": right && top,
-				"bottom-left": left && bottom, "bottom-right": right && bottom,
+				// bottom-left sits on the strip at the screen's left edge, under the prefix
+				"bottom-left": x == 0 && y+ht == 30-1, "bottom-right": right && bottom,
 			}
 			if !want[corner] {
 				t.Fatalf("popup at x=%d y=%d w=%d h=%d", x, y, w, ht)
@@ -466,7 +467,7 @@ func TestStripHint(t *testing.T) {
 	h := start(t, testSettings(t), 200, 10, threeTabs)
 	lines := h.view()
 	strip := ansi.Strip(lines[len(lines)-1])
-	i, j := strings.Index(strip, "ctrl+space commands"), strings.Index(strip, "ctrl+t new")
+	i, j := strings.Index(strip, "ctrl+b commands"), strings.Index(strip, "^t new")
 	if i < 0 || j < i {
 		t.Fatalf("strip %q", strip)
 	}
@@ -474,7 +475,7 @@ func TestStripHint(t *testing.T) {
 
 func TestTabsWithoutTheFocusedTab(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
-	h.press("ctrl+space", "2")
+	h.press("ctrl+b", "2")
 	h.srv.take()
 
 	h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: []protocol.TabInfo{threeTabs[0], threeTabs[2]}})
@@ -486,7 +487,7 @@ func TestTabsWithoutTheFocusedTab(t *testing.T) {
 		t.Fatalf("with no next, the previous: %+v", s)
 	}
 	h.server(protocol.Message{Type: protocol.TypeTabs}) // no tabs field: no tabs
-	if !strings.Contains(h.plain(), "No tabs. Ctrl+t for a new tab, or ctrl+space c for Claude.") {
+	if !strings.Contains(h.plain(), "No tabs. Ctrl+t for a new tab, or ctrl+b c for Claude.") {
 		t.Fatalf("no empty state:\n%s", h.plain())
 	}
 	if s := h.srv.last(t, protocol.TypeShow); s.Focused != "" || len(s.Shown) != 0 {
@@ -534,7 +535,7 @@ func TestSmallWindows(t *testing.T) {
 	for _, size := range [][2]int{{40, 8}, {20, 4}, {1, 1}} {
 		h := start(t, testSettings(t), size[0], size[1], threeTabs)
 		h.server(screenOf("a", size[1]-1, map[int]string{0: strings.Repeat("wide line ", 20)}))
-		for _, keys := range [][]string{nil, {"ctrl+space"}, {"ctrl+shift+b"}, {"ctrl+space", "r"}} {
+		for _, keys := range [][]string{nil, {"ctrl+b"}, {"ctrl+shift+b"}, {"ctrl+b", "r"}} {
 			s := h.m.set
 			s.KeyPopup.DelayMs = 0
 			h.m.set = s
@@ -572,7 +573,7 @@ func TestTabBarScrollsToSelection(t *testing.T) {
 		tabs = append(tabs, protocol.TabInfo{ID: string(rune('a' + i)), Name: "tab" + string(rune('a'+i)), Kind: "shell", Cwd: "/x", Order: i})
 	}
 	h := start(t, testSettings(t), 120, 20, tabs)
-	h.press("ctrl+space", "9")
+	h.press("ctrl+b", "9")
 	for range 15 {
 		h.press("ctrl+shift+n")
 	}
@@ -644,9 +645,9 @@ func TestServerError(t *testing.T) {
 
 func TestPopupFitsANarrowTab(t *testing.T) {
 	s := testSettings(t)
-	s.KeyPopup.DelayMs = 0
+	s.KeyPopup.DelayMs, s.KeyPopup.Corner = 0, "bottom-right"
 	h := start(t, s, 80, 50, threeTabs)
-	h.press("ctrl+space")
+	h.press("ctrl+b")
 	x, _, w, _ := h.m.popupRect()
 	if x < 28 || x+w > 80-1 {
 		t.Fatalf("popup x=%d w=%d in a 52-column tab area", x, w)
@@ -656,9 +657,23 @@ func TestPopupFitsANarrowTab(t *testing.T) {
 	}
 }
 
+func TestPopupOnTheStripFitsANarrowScreen(t *testing.T) {
+	s := testSettings(t)
+	s.KeyPopup.DelayMs = 0
+	h := start(t, s, 60, 50, threeTabs)
+	h.press("ctrl+b")
+	x, _, w, _ := h.m.popupRect()
+	if x != 0 || w > 60 {
+		t.Fatalf("popup x=%d w=%d on a 60-column screen", x, w)
+	}
+	if !strings.Contains(h.plain(), "Quit InOut") {
+		t.Fatal("the popup lost a group")
+	}
+}
+
 func TestRenameOfAGoneTabStops(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
-	h.press("ctrl+space", "r")
+	h.press("ctrl+b", "r")
 	h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: threeTabs[1:]})
 	h.srv.take()
 	h.press("j")
@@ -670,7 +685,7 @@ func TestRenameOfAGoneTabStops(t *testing.T) {
 func TestPasteLeavesModesCleanly(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	h.srv.take()
-	h.press("ctrl+space")
+	h.press("ctrl+b")
 	h.update(tea.PasteMsg{Content: "pasted"})
 	if p := h.srv.last(t, protocol.TypePaste); p.Text != "pasted" || p.Tab != "a" {
 		t.Fatalf("a paste with the prefix pending goes to the tab: %+v", p)
@@ -688,7 +703,7 @@ func TestPasteLeavesModesCleanly(t *testing.T) {
 		t.Fatalf("in tab bar mode a paste is dropped and the mode left: %+v", sent)
 	}
 
-	h.press("ctrl+space", "2", "ctrl+space", "x")
+	h.press("ctrl+b", "2", "ctrl+b", "x")
 	h.update(tea.PasteMsg{Content: "dropped"})
 	if strings.Contains(h.plain(), "Close claude?") {
 		t.Fatal("the question should be gone after a paste")

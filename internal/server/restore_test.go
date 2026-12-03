@@ -132,14 +132,17 @@ func TestStartRestoresAfterMacRestart(t *testing.T) {
 		{ID: "k1", Kind: "command", Cwd: work, Argv: []string{"sleep", "60"}, Name: "logs", Renamed: true, Order: 1},
 		{ID: "c2", Kind: "claude", ClaudeSession: "sess-2", Cwd: work,
 			Argv: []string{"claude", "--session-id", "sess-2"}, Order: 2},
+		// Opened as a command running an earlier Claude session, with a first prompt.
+		{ID: "c3", Kind: "command", Cwd: work, Name: "SD-616 · triage", Renamed: true,
+			Argv: []string{"claude", "--resume", "sess-3", "resume"}, Order: 3},
 	}
 	ts := newTabs(t)
 	began := time.Now()
 	Start(ts, recs)
-	if took := time.Since(began); took < 1500*time.Millisecond {
-		t.Fatalf("two Claude tabs restored %v apart, want 1.5 s", took)
+	if took := time.Since(began); took < 3000*time.Millisecond {
+		t.Fatalf("three Claude tabs restored in %v, want 1.5 s apart", took)
 	}
-	if got := ids(ts.List()); !reflect.DeepEqual(got, []string{"c1", "k1", "c2"}) {
+	if got := ids(ts.List()); !reflect.DeepEqual(got, []string{"c1", "k1", "c2", "c3"}) {
 		t.Fatalf("restored %v", got)
 	}
 
@@ -150,6 +153,13 @@ func TestStartRestoresAfterMacRestart(t *testing.T) {
 	c2 := claudeArgs(t, dir, "c2")
 	if c2[0] != "--resume sess-2" || c2[1] != realPath(t, work) {
 		t.Fatalf("c2 ran %q in %q", c2[0], c2[1])
+	}
+	c3 := claudeArgs(t, dir, "c3")
+	if c3[0] != "--resume sess-3" || c3[1] != realPath(t, work) {
+		t.Fatalf("c3 ran %q in %q", c3[0], c3[1])
+	}
+	if r := ts.Get("c3").Record; r.Kind != "claude" || r.ClaudeSession != "sess-3" || r.Name != "SD-616 · triage" {
+		t.Fatalf("c3 record %+v", r)
 	}
 	if got := ts.Get("c1").Record.Cwd; got != home {
 		t.Fatalf("c1 cwd %q", got)
@@ -165,7 +175,7 @@ func TestStartRestoresAfterMacRestart(t *testing.T) {
 		return name == "sh" && cwd == realPath(t, work)
 	})
 	savedSoon(t, "the restored records", func(r []store.TabRecord) bool {
-		return len(r) == 3 && r[1].Kind == "shell" && r[0].Argv[1] == "--resume"
+		return len(r) == 4 && r[1].Kind == "shell" && r[0].Argv[1] == "--resume" && r[3].Kind == "claude"
 	})
 }
 

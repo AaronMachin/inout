@@ -129,7 +129,8 @@ func NewTabs(s settings.Settings) *Tabs {
 func (ts *Tabs) Events() <-chan Event { return ts.events.out }
 
 // New starts a tab. kind is "shell" (the settings' shell, as a login
-// shell), "claude" (a new Claude session) or "command" (argv). An empty
+// shell), "claude" (a new Claude session) or "command" (argv; one running
+// `claude --resume <session>` is saved as a Claude tab). An empty
 // name means the tab is named after its program; cwd falls back to $HOME.
 func (ts *Tabs) New(kind, cwd, name string, argv []string) (*Tab, error) {
 	rec := store.TabRecord{ID: newID(), Kind: kind, Cwd: usableDir(cwd), Name: name, Renamed: name != ""}
@@ -144,6 +145,7 @@ func (ts *Tabs) New(kind, cwd, name string, argv []string) (*Tab, error) {
 			return nil, errors.New("a command tab needs a program to run")
 		}
 		rec.Argv = slices.Clone(argv)
+		rec = asClaude(rec)
 	default:
 		return nil, fmt.Errorf("unknown kind of tab %q", kind)
 	}

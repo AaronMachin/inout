@@ -23,9 +23,9 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Settings{
-		Prefix: "ctrl+space", Shell: "/bin/fish", Scrollback: 10000,
+		Prefix: "ctrl+b", Shell: "/bin/fish", Scrollback: 10000,
 		View: []string{"nvim", "-R"}, Edit: []string{"nvim"}, Keys: map[string]string{},
-		Vim: true, KeyPopup: KeyPopup{Corner: "bottom-right", DelayMs: 300}, LineNumbers: "copy",
+		Vim: true, KeyPopup: KeyPopup{Corner: "bottom-left", DelayMs: 300}, LineNumbers: "copy",
 	}
 	if !reflect.DeepEqual(s, want) {
 		t.Fatalf("got %+v", s)
@@ -41,11 +41,11 @@ func TestDefaultShellFallback(t *testing.T) {
 }
 
 func TestLoadOverrides(t *testing.T) {
-	s, err := Load(write(t, `{"prefix":"ctrl+b","unknown":1}`))
+	s, err := Load(write(t, `{"prefix":"ctrl+a","unknown":1}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Prefix != "ctrl+b" || !s.Vim || s.Scrollback != 10000 || s.KeyPopup.DelayMs != 300 {
+	if s.Prefix != "ctrl+a" || !s.Vim || s.Scrollback != 10000 || s.KeyPopup.DelayMs != 300 {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -62,7 +62,7 @@ func TestLoadBroken(t *testing.T) {
 	if err == nil {
 		t.Fatal("want error")
 	}
-	if s.Prefix != "ctrl+space" || !s.Vim {
+	if s.Prefix != "ctrl+b" || !s.Vim {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -72,7 +72,7 @@ func TestKeyPopupValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.KeyPopup.Corner != "bottom-right" || s.KeyPopup.DelayMs != 300 {
+	if s.KeyPopup.Corner != "bottom-left" || s.KeyPopup.DelayMs != 300 {
 		t.Fatalf("%+v", s.KeyPopup)
 	}
 	s, _ = Load(write(t, `{"keyPopup":{"corner":"top-left","delayMs":0}}`))

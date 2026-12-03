@@ -65,7 +65,7 @@ func TestPaletteListsTabsThenActions(t *testing.T) {
 	if !strings.Contains(rows[newTab], "ctrl+t") {
 		t.Fatalf("an action shows its key: %q", rows[newTab])
 	}
-	if !strings.Contains(rows[indexOfRow(rows, "Close tab")], "ctrl+space x") {
+	if !strings.Contains(rows[indexOfRow(rows, "Close tab")], "ctrl+b x") {
 		t.Fatalf("an action with no direct key shows the prefix form: %q", rows[indexOfRow(rows, "Close tab")])
 	}
 	if !strings.Contains(rows[zsh], "one") || !strings.Contains(rows[claude], "two") {
@@ -101,7 +101,7 @@ func TestPaletteShowsOverriddenKeys(t *testing.T) {
 
 func TestPaletteOpensFromThePrefix(t *testing.T) {
 	h := start(t, testSettings(t), 120, 40, threeTabs)
-	h.press("ctrl+space", "/")
+	h.press("ctrl+b", "/")
 	if h.m.mode != modePalette || !strings.Contains(h.plain(), "❯") {
 		t.Fatalf("prefix / opens it with ❯:\n%s", h.plain())
 	}
@@ -109,7 +109,7 @@ func TestPaletteOpensFromThePrefix(t *testing.T) {
 	if h.m.mode != modeTab {
 		t.Fatal("esc twice closes with vim on")
 	}
-	h.press("ctrl+space", ":")
+	h.press("ctrl+b", ":")
 	rows := rowsOf(h)
 	if h.m.mode != modePalette || strings.Contains(h.plain(), "❯") || !strings.Contains(strings.Join(rows, "\n"), ":") {
 		t.Fatalf("prefix : opens it with a : prompt in vim mode:\n%s", h.plain())
@@ -199,12 +199,12 @@ func TestPaletteArgumentsOnlyFromTheColon(t *testing.T) {
 	h.press("enter")
 	h.srv.none(t, protocol.TypeRename)
 	// With the : key, a first word that isn't the start of the action's name isn't a command.
-	h.press("ctrl+space", ":")
+	h.press("ctrl+b", ":")
 	typeText(h, "tab left")
 	h.press("enter")
 	h.srv.none(t, protocol.TypeRename)
 	// And a prefix of it is.
-	h.press("ctrl+space", ":")
+	h.press("ctrl+b", ":")
 	typeText(h, "ren x")
 	h.press("enter")
 	if r := h.srv.last(t, protocol.TypeRename); r.Name != "x" {
@@ -253,7 +253,7 @@ func TestPaletteLeavesAScrolledBackTabAlone(t *testing.T) {
 func TestPaletteRenameArgument(t *testing.T) {
 	h := start(t, testSettings(t), 120, 40, threeTabs)
 	h.srv.take()
-	h.press("ctrl+space", ":")
+	h.press("ctrl+b", ":")
 	typeText(h, "rename holder ring")
 	h.press("enter")
 	r := h.srv.last(t, protocol.TypeRename)

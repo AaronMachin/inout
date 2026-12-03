@@ -12,13 +12,13 @@
 │                          │││ 4  make test                                                                     notes ││
 │                          │││ ACTIONS                                                                                ││
 │                          │││ New tab                                                                         ctrl+t ││
-│                          │││ New Claude tab                                                            ctrl+space c ││
+│                          │││ New Claude tab                                                                ctrl+b c ││
 │                          │││ Next tab                                                                  ctrl+shift+n ││
 │                          │││ Previous tab                                                              ctrl+shift+p ││
-│                          │││ Move tab earlier                                                         ctrl+alt+left ││
-│                          │││ Move tab later                                                          ctrl+alt+right ││
-│                          │││ Close tab                                                                 ctrl+space x ││
-│                          │││ Rename tab                                                                ctrl+space r ││
+│                          │││ Move tab up                                                               ctrl+shift+k ││
+│                          │││ Move tab down                                                             ctrl+shift+j ││
+│                          │││ Close tab                                                                     ctrl+b x ││
+│                          │││ Rename tab                                                                    ctrl+b r ││
 │                          │││ Copy mode                                                                       ctrl+x ││
 │                          ││╰────────────────────────────────────────────────────────────────────────────────────────╯│
 │                          ││                                                                                          │

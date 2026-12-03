@@ -24,9 +24,9 @@ func TestResolveDefaultsAndOverride(t *testing.T) {
 	km := Resolve(defaults(t))
 	direct := map[string]Action{
 		"ctrl+t": NewTab, "ctrl+shift+n": NextTab, "ctrl+shift+p": PrevTab,
-		"ctrl+alt+left": MoveTabEarlier, "ctrl+alt+up": MoveTabEarlier,
-		"ctrl+alt+right": MoveTabLater, "ctrl+alt+down": MoveTabLater,
-		"ctrl+x": CopyMode, "ctrl+shift+b": TabBar, "ctrl+alt+p": Palette,
+		"ctrl+shift+k": MoveTabEarlier,
+		"ctrl+shift+j": MoveTabLater,
+		"ctrl+x":       CopyMode, "ctrl+shift+b": TabBar, "ctrl+alt+p": Palette,
 	}
 	for k, want := range direct {
 		if got, ok := km.Direct(k); !ok || got != want {
@@ -79,19 +79,19 @@ func TestResolveDefaultsAndOverride(t *testing.T) {
 
 func TestPrefixPrefixSendsPrefix(t *testing.T) {
 	km := Resolve(defaults(t))
-	if km.Prefix() != "ctrl+space" {
+	if km.Prefix() != "ctrl+b" {
 		t.Fatal(km.Prefix())
 	}
-	if a, ok := km.AfterPrefix("ctrl+space"); !ok || a != SendToTab {
+	if a, ok := km.AfterPrefix("ctrl+b"); !ok || a != SendToTab {
 		t.Fatalf("prefix twice = %q, %v", a, ok)
 	}
 	s := defaults(t)
-	s.Prefix = "ctrl+b"
+	s.Prefix = "ctrl+a"
 	km = Resolve(s)
-	if a, ok := km.AfterPrefix("ctrl+b"); !ok || a != SendToTab {
+	if a, ok := km.AfterPrefix("ctrl+a"); !ok || a != SendToTab {
 		t.Fatalf("a custom prefix twice = %q, %v", a, ok)
 	}
-	if _, ok := km.AfterPrefix("ctrl+space"); ok {
+	if _, ok := km.AfterPrefix("ctrl+b"); ok {
 		t.Fatal("the default prefix acts after a custom one")
 	}
 }
@@ -113,18 +113,25 @@ func TestDirectKeyAfterPrefixGoesToTheTab(t *testing.T) {
 	}
 }
 
-func TestStripOrder(t *testing.T) {
-	km := Resolve(defaults(t))
-	var got []string
-	for _, h := range km.Hints() {
-		got = append(got, h.Key)
+func TestStripGroups(t *testing.T) {
+	got := Resolve(defaults(t)).HintGroups()
+	want := []HintGroup{
+		{"Tabs", []Hint{{"ctrl+t", "new"}, {"ctrl+shift+n/p", "next/prev"}, {"ctrl+shift+k/j", "move up/down"}}},
+		{"View", []Hint{{`ctrl+\`, "float"}, {"ctrl+x", "copy"}, {"ctrl+shift+b", "tab bar"}, {"ctrl+alt+p", "palette"}}},
+		{"", []Hint{{"ctrl+shift+?", "help"}}},
 	}
-	want := []string{"ctrl+space", `ctrl+\`, "ctrl+t", "ctrl+shift+n", "ctrl+shift+p", "ctrl+alt+left", "ctrl+alt+right", "ctrl+x", "ctrl+shift+b", "ctrl+alt+p"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("hints %v\nwant  %v", got, want)
+		t.Fatalf("groups %+v\nwant   %+v", got, want)
 	}
-	if km.Hints()[0].Label != "commands" {
-		t.Fatalf("the prefix hint comes first: %+v", km.Hints()[0])
+}
+
+func TestStripPairsOnlyWhenBothHaveKeys(t *testing.T) {
+	s := defaults(t)
+	s.Keys = map[string]string{"prev-tab": "", "move-tab-later": "alt+j"}
+	got := Resolve(s).HintGroups()[0].Hints
+	want := []Hint{{"ctrl+t", "new"}, {"ctrl+shift+n", "next"}, {"ctrl+shift+k/alt+j", "move up/down"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("tabs %+v\nwant %+v", got, want)
 	}
 }
 
@@ -150,7 +157,7 @@ func TestPopupGroups(t *testing.T) {
 	if got, want := keysOf(groups[1]), []string{"c"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Claude %v, want %v", got, want)
 	}
-	if got, want := keysOf(groups[2]), []string{"[", "b", ": /", `\`, "R", "z", "d", "Q", "ctrl+space", "direct key"}; !reflect.DeepEqual(got, want) {
+	if got, want := keysOf(groups[2]), []string{"[", "b", ": /", `\`, "R", "z", "d", "Q", "?", "ctrl+b", "direct key"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("View %v, want %v", got, want)
 	}
 	if groups[1].Items[0].Label != "New Claude tab" {
@@ -178,8 +185,8 @@ func TestKeyForShowsTheKeysAsTheUserHasThem(t *testing.T) {
 	s.Keys = map[string]string{"new-tab": "ctrl+n", "next-tab": ""}
 	km := Resolve(s)
 	for a, want := range map[Action]string{
-		NewTab: "ctrl+n", PrevTab: "ctrl+shift+p", NextTab: "ctrl+space n", CloseTab: "ctrl+space x",
-		GoToTab(3): "ctrl+space 3", QuitAll: "ctrl+space Q", Palette: "ctrl+alt+p",
+		NewTab: "ctrl+n", PrevTab: "ctrl+shift+p", NextTab: "ctrl+b n", CloseTab: "ctrl+b x",
+		GoToTab(3): "ctrl+b 3", QuitAll: "ctrl+b Q", Palette: "ctrl+alt+p",
 	} {
 		if got := km.KeyFor(a); got != want {
 			t.Errorf("KeyFor(%s) = %q, want %q", a, got, want)

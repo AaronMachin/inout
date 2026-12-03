@@ -152,6 +152,7 @@ func (ts *Tabs) bringBack(rec store.TabRecord) (tm *term.Term, now store.TabReco
 func (ts *Tabs) restored(rec store.TabRecord) store.TabRecord {
 	rec.Cwd = usableDir(rec.Cwd)
 	rec.Modes = store.Modes{}
+	rec = asClaude(rec)
 	switch {
 	case rec.Kind == "claude" && rec.ClaudeSession != "":
 		rec.Argv = []string{"claude", "--resume", rec.ClaudeSession}
@@ -161,6 +162,19 @@ func (ts *Tabs) restored(rec store.TabRecord) store.TabRecord {
 	default:
 		rec.Kind = "shell"
 		rec.Argv = ts.shellArgv()
+	}
+	return rec
+}
+
+// asClaude is rec as a Claude tab when it's a command tab running
+// `claude --resume <session>`, so it's saved and brought back as that
+// session rather than as a shell. Anything after the session (a first
+// prompt) isn't sent again when it's brought back.
+func asClaude(rec store.TabRecord) store.TabRecord {
+	if rec.Kind == "command" && len(rec.Argv) >= 3 && filepath.Base(rec.Argv[0]) == "claude" &&
+		rec.Argv[1] == "--resume" && rec.Argv[2] != "" {
+		rec.Kind = "claude"
+		rec.ClaudeSession = rec.Argv[2]
 	}
 	return rec
 }

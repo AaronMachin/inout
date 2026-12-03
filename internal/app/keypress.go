@@ -27,6 +27,8 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.toLive()
 	}
 	switch m.mode {
+	case modeHelp:
+		return m.helpKey(msg)
 	case modePalette:
 		return m.paletteKey(msg)
 	case modeCopy:
@@ -172,6 +174,8 @@ func (m *Model) do(a keys.Action) tea.Cmd {
 		m.syncShow()
 	case keys.Float:
 		m.toggleFloat()
+	case keys.Help:
+		m.openHelp()
 	}
 	return nil
 }

@@ -17,13 +17,14 @@ Direct keys work on their own. Anything else you type goes to the tab's program,
 | `ctrl+\` | Floating terminal |
 | `ctrl+t` | New tab |
 | `ctrl+shift+n` / `ctrl+shift+p` | Next / previous tab |
-| `ctrl+alt+left` or `up` | Move tab earlier |
-| `ctrl+alt+right` or `down` | Move tab later |
+| `ctrl+shift+k` | Move tab up |
+| `ctrl+shift+j` | Move tab down |
 | `ctrl+x` | Copy mode |
 | `ctrl+shift+b` | Tab bar |
 | `ctrl+alt+p` | Command palette |
+| `ctrl+shift+?` | Help: every key, then this README |
 
-The prefix is `ctrl+space`. Press it, then one of these (pause and the key popup shows them):
+The prefix is `ctrl+b`. Press it, then one of these (pause and the key popup shows them):
 
 | Key | Action |
 | --- | --- |
@@ -31,7 +32,7 @@ The prefix is `ctrl+space`. Press it, then one of these (pause and the key popup
 | `c` | New Claude tab |
 | `n` / `p` | Next / previous tab |
 | `1`-`9` | Go to that tab |
-| `<` / `>` | Move tab earlier / later |
+| `<` / `>` | Move tab up / down |
 | `x` | Close tab |
 | `r` | Rename tab |
 | `[` | Copy mode |
@@ -42,11 +43,12 @@ The prefix is `ctrl+space`. Press it, then one of these (pause and the key popup
 | `z` | Zoom |
 | `d` | Detach (leave the window, tabs keep running) |
 | `Q` | Quit InOut (closes every tab, asks first) |
+| `?` | Help |
 | the prefix, or any direct key | Send that key to the tab |
 
 While the floating terminal is showing, the prefix then `x` closes the floating terminal, not the tab under it.
 
-The popup waits `keyPopup.delayMs` (300 by default) before showing, in `keyPopup.corner` (`bottom-right`, `top-right`, `bottom-left` or `top-left`). A delay of 0 shows it straight away.
+The popup waits `keyPopup.delayMs` (300 by default) before showing, in `keyPopup.corner` (`bottom-left`, which sits on the strip above the prefix, or `bottom-right`, `top-right` or `top-left` inside the tab). A delay of 0 shows it straight away.
 
 ## Moving around
 
@@ -85,13 +87,13 @@ Settings are in `~/.config/inout/settings.json` (or `$INOUT_CONFIG_DIR`). A miss
 
 | Setting | Default |
 | --- | --- |
-| `prefix` | `ctrl+space` |
+| `prefix` | `ctrl+b` |
 | `shell` | `$SHELL`, else `/bin/zsh` |
 | `scrollback` | 10000 |
 | `view` | `["nvim", "-R"]` |
 | `edit` | `["nvim"]` |
 | `vim` | `true` |
-| `keyPopup` | `{"corner": "bottom-right", "delayMs": 300}` |
+| `keyPopup` | `{"corner": "bottom-left", "delayMs": 300}` |
 | `lineNumbers` | `"copy"` |
 | `keys` | `{}` |
 

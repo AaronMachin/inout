@@ -38,7 +38,12 @@ func (m *Model) popup() string {
 		side += w + gap
 	}
 	var body []string
-	if tabW, _ := m.tabArea(); side-gap+4 <= tabW-2 {
+	room, _ := m.tabArea()
+	room -= 2
+	if m.set.KeyPopup.Corner == "bottom-left" {
+		room = m.w // it sits over the tab bar too
+	}
+	if side-gap+4 <= room {
 		for row := 0; ; row++ {
 			line, more := "", false
 			for i, c := range columns {
@@ -79,11 +84,16 @@ func (m *Model) popup() string {
 	return lipgloss.NewStyle().Border(t.Edge).BorderForeground(t.Accent).BorderBackground(t.Raised).Render(strings.Join(out, "\n"))
 }
 
-// popupRect is where the popup goes: in the corner the settings name, one
-// cell in from the edges of the tab area.
+// popupRect is where the popup goes. Bottom-left (the default) puts it at
+// the screen's left edge, sitting on the strip, so it rises out of the
+// prefix key that opened it. The other corners are one cell in from the
+// edges of the tab area.
 func (m *Model) popupRect() (x, y, w, h int) {
 	p := m.popup()
 	w, h = lipgloss.Width(p), lipgloss.Height(p)
+	if m.set.KeyPopup.Corner == "bottom-left" {
+		return 0, max(m.h-1-h, 0), w, h
+	}
 	tabX, tabY := m.tabOrigin()
 	tabW, tabH := m.tabArea()
 	x, y = tabX+1, tabY+1

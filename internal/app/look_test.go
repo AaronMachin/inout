@@ -43,7 +43,7 @@ func lookHarness(t *testing.T) *harness {
 	s := testSettings(t)
 	s.KeyPopup.DelayMs = 0
 	h := start(t, s, 120, 30, lookTabs)
-	h.press("ctrl+space", "2")
+	h.press("ctrl+b", "2")
 	_, rows := h.m.tabArea()
 	lines := map[int]string{}
 	for i, l := range lookScreen {
@@ -156,14 +156,14 @@ func TestLookMain(t *testing.T) {
 		t.Errorf("the frame's title is on row %d, want the top edge", y)
 	}
 	wantCell(t, buf, "the frame's title", x, y, pink, nil)
-	x, y = at(t, h, "ctrl+space")
+	x, y = at(t, h, "ctrl+b")
 	wantCell(t, buf, "a key in the strip", x, y, th.Accent, nil)
-	wantCell(t, buf, "its label", x+len("ctrl+space "), y, th.Muted, nil)
+	wantCell(t, buf, "its label", x+len("ctrl+b "), y, th.Muted, nil)
 }
 
 func TestLookFrameFollowsTheFocusedTab(t *testing.T) {
 	h := lookHarness(t)
-	h.press("ctrl+space", "3")
+	h.press("ctrl+b", "3")
 	buf := screenOfView(h)
 	wantCell(t, buf, "the frame", 28, 0, lipgloss.Color("#7dcfff"), nil)
 	if _, y := at(t, h, "3 · 日本語のメモ · ~/notes/日記"); y != 0 {
@@ -171,22 +171,23 @@ func TestLookFrameFollowsTheFocusedTab(t *testing.T) {
 	}
 	h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: append([]protocol.TabInfo{
 		{ID: "x", Name: "new", Kind: "shell", Cwd: "/tmp", Order: 9}}, lookTabs...)})
-	h.press("ctrl+space", "5")
+	h.press("ctrl+b", "5")
 	wantCell(t, screenOfView(h), "a tab with no project yet", 28, 0, theme.Default().Muted, nil)
 }
 
 func TestLookKeyPopup(t *testing.T) {
 	h := lookHarness(t)
-	h.press("ctrl+space")
+	h.press("ctrl+b")
 	golden(t, h, "popup")
 	th := theme.Default()
 	x, y, w, ht := h.m.popupRect()
 	buf := screenOfView(h)
 	wantCell(t, buf, "the popup's border", x, y, th.Accent, nil)
 	wantCell(t, buf, "inside the popup", x+w-2, y+ht-2, nil, th.Raised)
-	if x+w != 120-2 || y+ht != 30-3 {
-		t.Errorf("the popup isn't in the tab's bottom-right corner: x=%d y=%d w=%d h=%d", x, y, w, ht)
+	if x != 0 || y+ht != 30-1 {
+		t.Errorf("the popup isn't on the strip at the bottom-left: x=%d y=%d w=%d h=%d", x, y, w, ht)
 	}
+	wantCell(t, buf, "the prefix badge under the popup", 1, 29, nil, th.Accent)
 }
 
 func TestLookPalette(t *testing.T) {
@@ -209,7 +210,7 @@ func TestLookPalette(t *testing.T) {
 
 func TestLookRail(t *testing.T) {
 	h := lookHarness(t)
-	h.press("ctrl+space", "R")
+	h.press("ctrl+b", "R")
 	golden(t, h, "rail")
 	buf := screenOfView(h)
 	wantCell(t, buf, "the app's initials", 1, 1, theme.Default().Accent, nil)
