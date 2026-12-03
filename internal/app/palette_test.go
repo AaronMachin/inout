@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -594,5 +595,85 @@ func TestPaletteDimsTheTabUnderneath(t *testing.T) {
 		Lines: map[int]string{0: "world"}})
 	if !strings.Contains(h.plain(), "world") {
 		t.Fatal("the screen keeps updating under the palette")
+	}
+}
+
+// manyTabs is n tabs named after letters, so a typed number can only match
+// by position unless a name is given a digit.
+func manyTabs(n int, names map[int]string) []protocol.TabInfo {
+	var out []protocol.TabInfo
+	for i := 0; i < n; i++ {
+		name := "tab" + strings.Repeat("x", i+1)
+		if s, ok := names[i+1]; ok {
+			name = s
+		}
+		out = append(out, protocol.TabInfo{ID: "id" + strconv.Itoa(i+1), Name: name, Kind: "shell", Order: i})
+	}
+	return out
+}
+
+func TestPaletteNumberFindsTheTab(t *testing.T) {
+	for _, vim := range []bool{true, false} {
+		for _, c := range []struct {
+			query string
+			want  int
+		}{{"2", 2}, {"12", 12}, {" 2 ", 2}, {"1", 1}} {
+			s := testSettings(t)
+			s.Vim = vim
+			h := start(t, s, 120, 60, manyTabs(12, map[int]string{5: "SD-2 work"}))
+			h.press("ctrl+alt+p")
+			typeText(h, c.query)
+			res := h.m.paletteResults()
+			if len(res) == 0 || res[0].tab != c.want-1 {
+				t.Fatalf("vim %v %q: first result %+v, want tab %d", vim, c.query, res[:min(len(res), 1)], c.want)
+			}
+			if h.m.palette.sel != 0 {
+				t.Fatalf("vim %v %q: highlight on row %d", vim, c.query, h.m.palette.sel)
+			}
+			if !strings.Contains(res[0].label, strconv.Itoa(c.want)+"  ") {
+				t.Fatalf("vim %v %q: tab result shows its number: %q", vim, c.query, res[0].label)
+			}
+		}
+	}
+}
+
+func TestPaletteNumberStillMatchesNames(t *testing.T) {
+	for _, vim := range []bool{true, false} {
+		s := testSettings(t)
+		s.Vim = vim
+		h := start(t, s, 120, 60, manyTabs(12, map[int]string{5: "SD-2 work"}))
+		h.press("ctrl+alt+p")
+		typeText(h, "2")
+		var seen bool
+		for _, it := range h.m.paletteResults() {
+			seen = seen || it.tab == 4
+		}
+		if !seen {
+			t.Fatalf("vim %v: SD-2 should still match the number 2", vim)
+		}
+	}
+}
+
+func TestPaletteNumberWithNoSuchTabIsFuzzy(t *testing.T) {
+	for _, vim := range []bool{true, false} {
+		s := testSettings(t)
+		s.Vim = vim
+		h := start(t, s, 120, 60, manyTabs(12, map[int]string{5: "SD-13 work"}))
+		h.press("ctrl+alt+p")
+		typeText(h, "13")
+		res := h.m.paletteResults()
+		if len(res) != 1 || res[0].tab != 4 {
+			t.Fatalf("vim %v: 13 has no tab, so only the name match: %+v", vim, res)
+		}
+	}
+}
+
+func TestPaletteNumberEnterOpensTheTab(t *testing.T) {
+	h := start(t, testSettings(t), 120, 60, manyTabs(12, nil))
+	h.press("ctrl+alt+p")
+	typeText(h, "12")
+	h.press("enter")
+	if h.m.focused != "id12" {
+		t.Fatalf("focused %q, want id12", h.m.focused)
 	}
 }

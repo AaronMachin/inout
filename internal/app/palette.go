@@ -28,6 +28,9 @@ const (
 // paletteDim is how much the screen is dimmed behind the palette.
 const paletteDim = 0.3
 
+// tabNumberScore ranks a tab found by its number above any name match.
+const tabNumberScore = 100000
+
 const (
 	sectionTabs = iota
 	sectionActions
@@ -101,8 +104,17 @@ func (m *Model) paletteResults() []palItem {
 		}
 	}
 	var tabs, actions []palItem
+	// A query that is a tab's number (as the tab bar shows it) puts that tab first.
+	number := -1
+	if n, err := strconv.Atoi(q); err == nil && n >= 1 && n <= len(m.tabs) && strings.Trim(q, "0123456789") == "" {
+		number = n - 1
+	}
 	for i, t := range m.tabs {
-		if s := fuzzy(q, t.Name); s >= 0 {
+		s := fuzzy(q, t.Name)
+		if i == number {
+			s = max(s, tabNumberScore)
+		}
+		if s >= 0 {
 			tabs = append(tabs, palItem{section: sectionTabs, tab: i, label: strconv.Itoa(i+1) + "  " + t.Name,
 				right: projectName(t), score: s})
 		}
