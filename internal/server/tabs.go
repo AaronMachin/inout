@@ -69,12 +69,13 @@ type Tab struct {
 }
 
 type entry struct {
-	tab        Tab
-	resumedAt  time.Time     // when a restored Claude tab was started with --resume
-	hungUp     bool          // the server asked its program to stop
-	projectCwd string        // the folder Record.Project and the colour were worked out for
-	stop       chan struct{} // closed to stop watch
-	done       chan struct{} // closed when watch returns
+	tab         Tab
+	resumedAt   time.Time     // when a restored Claude tab was started with --resume
+	hungUp      bool          // the server asked its program to stop
+	projectCwd  string        // the folder Record.Project and the colour were worked out for
+	projectBusy bool          // a project lookup for this tab is running
+	stop        chan struct{} // closed to stop watch
+	done        chan struct{} // closed when watch returns
 }
 
 // Tabs is every tab the server has.
@@ -410,7 +411,7 @@ func (ts *Tabs) update(id string, change func(*store.TabRecord) bool) {
 func (ts *Tabs) watch(e *entry) {
 	defer close(e.done)
 	id, tm := e.tab.Record.ID, e.tab.Term
-	ts.refreshProject(id)
+	go ts.refreshProject(id) // git can be slow; never on this goroutine
 	tick := time.NewTicker(infoEvery)
 	defer tick.Stop()
 	for {
@@ -476,32 +477,46 @@ func (ts *Tabs) refreshInfo(id string, tm *term.Term) {
 		}
 		return changed
 	})
-	ts.refreshProject(id)
+	go ts.refreshProject(id)
 }
 
 // refreshProject works out the tab's project and its colour when the tab's
-// folder isn't the one they were last worked out for. Running git is slow,
-// so this belongs here, off the event path, and the answer is kept per folder.
+// folder isn't the one they were last worked out for. Running git is slow, so
+// callers run this on its own goroutine, never the tab's watch; one lookup per
+// tab runs at a time, and the answer is kept per folder.
 func (ts *Tabs) refreshProject(id string) {
 	ts.mu.Lock()
 	e := ts.tabs[id]
-	if e == nil || e.tab.Record.Cwd == "" || e.projectCwd == e.tab.Record.Cwd && e.tab.Colour != "" {
+	if e == nil || e.projectBusy || e.tab.Record.Cwd == "" || e.projectCwd == e.tab.Record.Cwd {
 		ts.mu.Unlock()
 		return
 	}
+	e.projectBusy = true
 	cwd := e.tab.Record.Cwd
 	ts.mu.Unlock()
+	defer func() {
+		ts.mu.Lock()
+		e.projectBusy = false
+		ts.mu.Unlock()
+	}()
+	ts.resolveProject(id, cwd)
+}
 
-	root := ts.projectRoot(cwd)
-	ts.coloursOnce.Do(func() { ts.colours = projects.Load(paths.Projects()) })
-	colour := ts.colours.For(root)
-
+// resolveProject sets the tab's project for cwd. Outside git a folder is not
+// a project: the tab is named for the folder, takes no colour (the app draws
+// it muted) and nothing is saved in projects.json.
+func (ts *Tabs) resolveProject(id, cwd string) {
+	project, colour := cwd, ""
+	if root := ts.projectRoot(cwd); root != "" {
+		ts.coloursOnce.Do(func() { ts.colours = projects.Load(paths.Projects()) })
+		project, colour = root, ts.colours.For(root)
+	}
 	ts.mu.Lock()
-	e = ts.tabs[id]
+	e := ts.tabs[id]
 	changed := false
 	if e != nil {
-		changed = e.tab.Record.Project != root || e.tab.Colour != colour
-		e.tab.Record.Project, e.tab.Colour, e.projectCwd = root, colour, cwd
+		changed = e.tab.Record.Project != project || e.tab.Colour != colour
+		e.tab.Record.Project, e.tab.Colour, e.projectCwd = project, colour, cwd
 	}
 	ts.mu.Unlock()
 	if changed {

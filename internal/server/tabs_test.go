@@ -22,6 +22,7 @@ import (
 	"github.com/AaronMachin/inout/internal/projects"
 	"github.com/AaronMachin/inout/internal/settings"
 	"github.com/AaronMachin/inout/internal/store"
+	"github.com/AaronMachin/inout/internal/theme"
 )
 
 // TestMain builds inout once and points SpawnHolder at it.
@@ -481,34 +482,94 @@ func TestTabsProjectFollowsFolderAndColourStays(t *testing.T) {
 	id := tab.Record.ID
 	eventually(t, 5*time.Second, "a colour", func() bool { return ts.Get(id).Colour != "" })
 	first := ts.Get(id).Colour
-	ts.update(id, func(r *store.TabRecord) bool { r.Cwd = two; return true })
-	ts.refreshProject(id)
+	// Called straight in, so the info refresh putting the real folder back can't get in the way.
+	ts.resolveProject(id, two)
 	got := ts.Get(id)
 	if got.Record.Project != two || got.Colour == first {
 		t.Errorf("after cd: project %q colour %q (was %q), want project %q and a new colour", got.Record.Project, got.Colour, first, two)
 	}
-	ts.update(id, func(r *store.TabRecord) bool { r.Cwd = one; return true })
-	ts.refreshProject(id)
+	ts.resolveProject(id, one)
 	if got := ts.Get(id); got.Colour != first {
 		t.Errorf("back in the first project its colour is %q, want %q again", got.Colour, first)
 	}
+}
+
+func resolved(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func TestTabsProjectLookupRunsOncePerFolder(t *testing.T) {
 	setup(t)
 	ts := newTabs(t)
 	var runs atomic.Int64
-	ts.rootOf = func(dir string) string { runs.Add(1); return dir }
-	tab, err := ts.New("shell", t.TempDir(), "", nil)
+	ts.rootOf = func(dir string) string { runs.Add(1); return "" }
+	dir := resolved(t)
+	tab, err := ts.New("shell", dir, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := tab.Record.ID
-	eventually(t, 5*time.Second, "a project", func() bool { return ts.Get(id).Colour != "" })
+	eventually(t, 5*time.Second, "a project", func() bool { return ts.Get(id).Record.Project != "" })
 	for range 5 {
 		ts.refreshProject(id)
 	}
 	if n := runs.Load(); n != 1 {
 		t.Errorf("looked up the project %d times for one folder, want 1", n)
+	}
+}
+
+func TestTabsOutsideGitIsNotAProject(t *testing.T) {
+	setup(t)
+	ts := newTabs(t)
+	dir := resolved(t)
+	tab, err := ts.New("shell", dir, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tab.Record.ID
+	eventually(t, 5*time.Second, "a project", func() bool { return ts.Get(id).Record.Project != "" })
+	for _, d := range []string{resolved(t), resolved(t), resolved(t)} {
+		ts.resolveProject(id, d)
+		got := ts.Get(id)
+		if got.Colour != "" || got.Record.Project != d {
+			t.Errorf("in %s: project %q colour %q, want the folder itself and no colour", d, got.Record.Project, got.Colour)
+		}
+	}
+	time.Sleep(2 * saveDelay)
+	if _, err := os.Stat(paths.Projects()); !os.IsNotExist(err) {
+		t.Errorf("projects.json written for folders outside git (stat err %v)", err)
+	}
+	repo := repoIn(t, "r")
+	ts.resolveProject(id, repo)
+	if got := ts.Get(id).Colour; got != theme.ProjectColours[0] {
+		t.Errorf("the first repository got %q, want the first colour, as no plain folder used one", got)
+	}
+}
+
+func TestSlowProjectLookupHoldsUpNeitherOutputNorDetach(t *testing.T) {
+	setup(t)
+	ts := NewTabs(settings.Settings{Shell: "/bin/sh", Scrollback: 1000})
+	release := make(chan struct{})
+	ts.rootOf = func(dir string) string { <-release; return "" }
+	t.Cleanup(ts.CloseAll)
+	t.Cleanup(func() { close(release) }) // runs first, so a stuck lookup can't hold CloseAll
+	tab, err := ts.New("shell", resolved(t), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tab.Record.ID
+	tab.Term.Paste("echo hello\n")
+	waitEvent(t, ts, EventOutput, id)
+	done := make(chan struct{})
+	go func() { ts.DetachAll(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("DetachAll waited on a project lookup")
 	}
 }

@@ -220,3 +220,34 @@ func TestRailScrollsToTheSelection(t *testing.T) {
 		t.Errorf("the selected last tab scrolls into view:\n%s", h.plain())
 	}
 }
+
+func TestRailSymbolsAreOneCellWide(t *testing.T) {
+	for _, kind := range []string{"shell", "claude", "command"} {
+		if w := ansi.StringWidth(railSymbol(kind)); w != 1 {
+			t.Errorf("%s symbol is %d cells wide", kind, w)
+		}
+	}
+	h := start(t, testSettings(t), 120, 30, threeTabs)
+	h.press("ctrl+space", "R")
+	for i, row := range strings.Split(h.m.tabBar(4, 29), "\n") {
+		if w := ansi.StringWidth(row); w != 4 {
+			t.Errorf("rail row %d is %d wide", i, w)
+		}
+	}
+}
+
+func TestFullBarRowsStayTheSameWidthWithWideNames(t *testing.T) {
+	tabs := []protocol.TabInfo{
+		{ID: "a", Name: "日本語のとても長いタブの名前です", Kind: "shell", Cwd: "/home/me/日本語のフォルダ/さらに深い", Project: "/p", Colour: "#7dcfff", Running: true, Order: 0},
+		{ID: "b", Name: "x", Kind: "claude", Order: 1},
+	}
+	h := start(t, testSettings(t), 120, 30, tabs)
+	for i, row := range strings.Split(h.m.tabBar(28, 29), "\n") {
+		if w := ansi.StringWidth(row); w != 28 {
+			t.Errorf("row %d is %d wide: %q", i, w, ansi.Strip(row))
+		}
+	}
+	if edge := string([]rune(ansi.Strip(strings.Split(h.m.tabBar(28, 29), "\n")[1]))[1:3]); edge != "  " {
+		t.Errorf("edge %q", edge)
+	}
+}

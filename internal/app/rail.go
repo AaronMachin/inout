@@ -59,7 +59,7 @@ func (m *Model) rail(tabH int) string {
 		if i == sel {
 			style = style.Background(t.Selected)
 		}
-		out = append(out, style.Render(" "+railSymbol(tab.Kind)))
+		out = append(out, style.Render(fit(" "+railSymbol(tab.Kind), railInner)))
 	}
 	for len(out) < rows {
 		out = append(out, blank)
