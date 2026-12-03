@@ -3,7 +3,7 @@ LDFLAGS := -X github.com/AaronMachin/inout/internal/version.Version=$(VERSION)
 BIN     := bin/inout
 DEST    := $(HOME)/.local/bin
 
-.PHONY: build install test
+.PHONY: build install test lint
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/inout
@@ -17,4 +17,7 @@ install: build
 	$(DEST)/inout restart
 
 test:
-	go test ./...
+	go test -race ./...
+
+lint:
+	go vet ./...
