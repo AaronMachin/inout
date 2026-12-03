@@ -247,7 +247,7 @@ func (m *Model) tabBarKey(k string) tea.Cmd {
 		return nil
 	}
 	last := len(m.tabs) - 1
-	page := max(m.barRows(m.h-1)/4, 1)
+	page := max(m.barRows()/4, 1)
 	switch move {
 	case keys.Up:
 		m.barSel -= count

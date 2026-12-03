@@ -32,13 +32,13 @@ func openFloat(t *testing.T, h *harness) {
 }
 
 func TestFloatOpensAndHides(t *testing.T) {
-	h := start(t, testSettings(t), 120, 30, threeTabs)
+	h := start(t, testSettings(t), 120, 32, threeTabs)
 	openFloat(t, h)
-	// Tab area 92×29: the box is inset 7 columns each side, 2 rows at the
-	// top and 2 at the bottom, so 78×25; inside its border and its top and
-	// bottom rows, the float is 76×21.
+	// Tab area 90×29 inside its frame: the box is inset 7 columns each side,
+	// 2 rows at the top and 2 at the bottom, so 76×25; inside its border and
+	// its top and bottom rows, the float is 74×21.
 	show := h.srv.last(t, protocol.TypeShow)
-	want := []protocol.ShownTab{{Tab: "a", Cols: 92, Rows: 29}, {Tab: "fa", Cols: 76, Rows: 21}}
+	want := []protocol.ShownTab{{Tab: "a", Cols: 90, Rows: 29}, {Tab: "fa", Cols: 74, Rows: 21}}
 	if show.Focused != "fa" || len(show.Shown) != 2 || show.Shown[0] != want[0] || show.Shown[1] != want[1] {
 		t.Fatalf("show %+v, want %+v focused on fa", show, want)
 	}
@@ -163,16 +163,17 @@ func TestPrefixThenFloatKeySendsItToTheTerminal(t *testing.T) {
 }
 
 func TestFloatViewDrawsBothTerminals(t *testing.T) {
-	h := start(t, testSettings(t), 120, 30, threeTabs)
+	h := start(t, testSettings(t), 120, 32, threeTabs)
 	openFloat(t, h)
 	h.server(screenOf("a", 29, map[int]string{0: "main-top", 28: "main-bottom"}))
 	h.server(screenOf("fa", 21, map[int]string{0: "float-first"}))
 	rows := strings.Split(h.plain(), "\n")
-	if !strings.Contains(rows[0], "main-top") || !strings.Contains(rows[28], "main-bottom") {
+	// The tab starts a row down, inside its frame.
+	if !strings.Contains(rows[1], "main-top") || !strings.Contains(rows[29], "main-bottom") {
 		t.Fatalf("the main tab shows round the box:\n%s", strings.Join(rows, "\n"))
 	}
-	// The box starts 2 rows down: its border, its row of floats, then the float.
-	if !strings.Contains(rows[3], "⌗ 1 zsh") || !strings.Contains(rows[4], "float-first") || !strings.Contains(rows[25], "hide") {
+	// The box starts 2 rows into the tab: its border, its row of floats, then the float.
+	if !strings.Contains(rows[4], "⌗ 1 zsh") || !strings.Contains(rows[5], "float-first") || !strings.Contains(rows[26], "hide") {
 		t.Fatalf("the box:\n%s", strings.Join(rows, "\n"))
 	}
 	// The main tab keeps updating under it.
@@ -181,12 +182,12 @@ func TestFloatViewDrawsBothTerminals(t *testing.T) {
 		t.Fatal("the main tab didn't update")
 	}
 	// The cursor is in the float.
-	if c := h.m.View().Cursor; c == nil || c.X != 28+7+1 || c.Y != 2+2 {
+	if c := h.m.View().Cursor; c == nil || c.X != 29+7+1 || c.Y != 1+2+2 {
 		t.Fatalf("cursor %+v, want the float's top left", c)
 	}
 	// The border is a's project colour.
-	if !strings.Contains(h.view()[2], "38;2;125;207;255") {
-		t.Fatalf("border row %q", h.view()[2])
+	if !strings.Contains(h.view()[3], "38;2;125;207;255") {
+		t.Fatalf("border row %q", h.view()[3])
 	}
 }
 
@@ -214,7 +215,7 @@ func TestFloatFitsASmallWindow(t *testing.T) {
 }
 
 func TestCopyModeWorksOnTheFloat(t *testing.T) {
-	h := start(t, testSettings(t), 120, 30, threeTabs)
+	h := start(t, testSettings(t), 120, 32, threeTabs)
 	openFloat(t, h)
 	h.server(screenOf("a", 29, map[int]string{0: "main-line"}))
 	h.server(screenOf("fa", 21, map[int]string{0: "float-line"}))
@@ -237,11 +238,11 @@ func TestPasteGoesToTheFloat(t *testing.T) {
 }
 
 func TestLineNumbersAndScrollingBackWorkOnTheFloat(t *testing.T) {
-	h := start(t, withLineNumbers(t, "always"), 120, 30, threeTabs)
+	h := start(t, withLineNumbers(t, "always"), 120, 32, threeTabs)
 	openFloat(t, h)
 	// Each terminal gives up the gutter's 6 columns (5 digits and a space).
 	show := h.srv.last(t, protocol.TypeShow)
-	if show.Shown[0].Cols != 92-6 || show.Shown[1].Cols != 76-6 {
+	if show.Shown[0].Cols != 90-6 || show.Shown[1].Cols != 74-6 {
 		t.Fatalf("show %+v", show)
 	}
 	msg := screenOf("fa", 21, map[int]string{0: "float-line"})

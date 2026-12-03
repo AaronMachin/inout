@@ -16,23 +16,27 @@ func (m *Model) View() tea.View {
 	}
 	barW := m.barWidth()
 	tabW, tabH := m.tabArea()
+	ox, oy := m.tabOrigin()
 	// Layers are drawn lowest Z first.
 	var layers []*lipgloss.Layer
 	if barW > 0 {
-		layers = append(layers, lipgloss.NewLayer(m.tabBar(barW, tabH)))
+		layers = append(layers, lipgloss.NewLayer(m.tabBar(barW, m.bodyRows())))
+	}
+	if m.framed() {
+		layers = append(layers, lipgloss.NewLayer(m.frame()).X(barW))
 	}
 	switch {
 	case m.focused == "" && len(m.tabs) == 0:
 		empty := "No tabs. Ctrl+t for a new tab, or " + m.keymap.Prefix() + " c for Claude."
-		layers = append(layers, lipgloss.NewLayer(lipgloss.NewStyle().Foreground(m.theme.Muted).Width(tabW).Render(empty)).X(barW))
+		layers = append(layers, lipgloss.NewLayer(lipgloss.NewStyle().Foreground(m.theme.Muted).Width(tabW).Render(empty)).X(ox).Y(oy))
 	case m.floatShown:
 		// The tab under the float stays live, and isn't dimmed.
 		if s := m.screens[m.focused]; s != nil {
 			g := m.shrinkFor(tabW, tabH)
 			if g > 0 {
-				layers = append(layers, lipgloss.NewLayer(m.liveGutterRows(m.focused, g, tabH)).X(barW))
+				layers = append(layers, lipgloss.NewLayer(m.liveGutterRows(m.focused, g, tabH)).X(ox).Y(oy))
 			}
-			layers = append(layers, lipgloss.NewLayer(strings.Join(s.lines[:min(tabH, len(s.lines))], "\n")).X(barW+g))
+			layers = append(layers, lipgloss.NewLayer(strings.Join(s.lines[:min(tabH, len(s.lines))], "\n")).X(ox+g).Y(oy))
 		}
 		if m.shownFloat() != "" {
 			x, y, _, _ := m.floatRect()
@@ -40,9 +44,9 @@ func (m *Model) View() tea.View {
 		}
 	case m.screens[m.focused] != nil || m.offLive():
 		if m.gutter > 0 {
-			layers = append(layers, lipgloss.NewLayer(m.gutterRows(tabH)).X(barW))
+			layers = append(layers, lipgloss.NewLayer(m.gutterRows(tabH)).X(ox).Y(oy))
 		}
-		layers = append(layers, lipgloss.NewLayer(strings.Join(m.tabRows(tabH), "\n")).X(barW+m.gutter))
+		layers = append(layers, lipgloss.NewLayer(strings.Join(m.tabRows(tabH), "\n")).X(ox+m.gutter).Y(oy))
 	}
 	if m.mode == modePalette {
 		// The tab keeps updating underneath, dimmed.

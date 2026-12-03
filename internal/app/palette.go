@@ -317,7 +317,8 @@ func (m *Model) paletteRect() (x, y, w, h int) {
 	tabW, tabH := m.tabArea()
 	w = min(paletteMaxWidth, tabW)
 	h = min(max(tabH*paletteHeightPct/100, 3), tabH)
-	return m.barWidth() + (tabW-w)/2, (tabH - h) / 2, w, h
+	ox, oy := m.tabOrigin()
+	return ox + (tabW-w)/2, oy + (tabH-h)/2, w, h
 }
 
 // paletteRows is how many lines of results the box has.
@@ -384,7 +385,7 @@ func (m *Model) paletteBox() string {
 	t := m.theme
 	_, _, w, h := m.paletteRect()
 	inner := max(w-4, 1)
-	base := lipgloss.NewStyle().Background(t.Surface)
+	base := lipgloss.NewStyle().Background(t.Raised)
 	text, muted := base.Foreground(t.Text), base.Foreground(t.Muted)
 	accent, title := base.Foreground(t.Accent), base.Foreground(t.Accent).Bold(true)
 	pad := func(s string, width int) string {
@@ -411,13 +412,13 @@ func (m *Model) paletteBox() string {
 	for i := p.top; i < len(lines) && len(rows) < h-2; i++ {
 		l := lines[i]
 		if l.header != "" {
-			rows = append(rows, wrap(title.Render(l.header)))
+			rows = append(rows, wrap(muted.Render(strings.ToUpper(l.header))))
 			continue
 		}
 		it := res[l.item]
 		leftStyle, rightStyle, gap := text, muted, base
 		if l.item == p.sel {
-			bg := lipgloss.NewStyle().Background(t.Selected)
+			bg := lipgloss.NewStyle().Background(t.Highlight)
 			leftStyle, rightStyle, gap = bg.Foreground(t.Text).Bold(true), bg.Foreground(t.Muted), bg
 			if it.section == sectionActions {
 				rightStyle = bg.Foreground(t.Accent)
@@ -437,7 +438,7 @@ func (m *Model) paletteBox() string {
 	for len(rows) < h-2 {
 		rows = append(rows, wrap(""))
 	}
-	return lipgloss.NewStyle().Border(t.Edge).BorderForeground(t.Border).BorderBackground(t.Surface).Render(strings.Join(rows, "\n"))
+	return lipgloss.NewStyle().Border(t.Edge).BorderForeground(t.Accent).BorderBackground(t.Raised).Render(strings.Join(rows, "\n"))
 }
 
 // paletteQueryView is the part of the query that fits in room cells, and

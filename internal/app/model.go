@@ -240,8 +240,23 @@ func (m *Model) send(msg protocol.Message) {
 	}
 }
 
-// tabArea is the focused tab's size in the window.
+// tabArea is the focused tab's size in the window: inside the frame, when it shows.
 func (m *Model) tabArea() (w, h int) { return layout.TabAreaFor(m.w, m.h, m.barWidth()) }
+
+// framed reports whether the tab has its frame (not in a tiny window).
+func (m *Model) framed() bool { return layout.Framed(m.w, m.h, m.barWidth()) }
+
+// tabOrigin is where the tab's top left cell is in the window: beside the
+// bar, and inside the frame when it shows.
+func (m *Model) tabOrigin() (x, y int) {
+	if m.framed() {
+		return m.barWidth() + 1, 1
+	}
+	return m.barWidth(), 0
+}
+
+// bodyRows is the rows above the strip: the bar's height, and the frame's.
+func (m *Model) bodyRows() int { return layout.BodyRows(m.h) }
 
 // barWidth is the tab bar's width with its border: a rail when the user chose
 // one or the window is narrow, nothing when zoomed or when there's no room.

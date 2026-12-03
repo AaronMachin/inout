@@ -12,9 +12,14 @@ import (
 	"github.com/AaronMachin/inout/internal/settings"
 )
 
-// The tests here use a 120×10 window: the tab bar takes 28 columns, so the
-// tab area is 92×9 and starts at column 28.
-const testBarW, testTabW, testTabH = 28, 92, 9
+// The tests here use a 120×12 window: the tab bar takes 28 columns and the
+// frame round the tab one cell each side, so the tab area is 90×9 and its
+// top left cell is at testTabX, testTabY.
+const (
+	testWinH                     = 12
+	testBarW, testTabW, testTabH = 28, 90, 9
+	testTabX, testTabY           = testBarW + 1, 1
+)
 
 // numbered is n rows "line 1", "line 2"…
 func numbered(n int) []protocol.PlainLine {
@@ -106,11 +111,7 @@ func (h *harness) historyReply(q protocol.Message) protocol.Message {
 // tabRow is row y of the tab area as plain text, gutter included.
 func (h *harness) tabRow(y int) string {
 	rows := strings.Split(h.plain(), "\n")
-	r := []rune(rows[y])
-	if len(r) <= testBarW {
-		return ""
-	}
-	return string(r[testBarW:])
+	return ansi.Cut(rows[testTabY+y], testTabX, testTabX+testTabW)
 }
 
 // gutterAt is the number in the gutter on row y of the tab area.
@@ -140,12 +141,12 @@ func withLineNumbers(t *testing.T, when string) settings.Settings {
 }
 
 func TestWheelGoesToAProgramThatWantsIt(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	m := screenOf("a", testTabH, map[int]string{0: "vim"})
 	m.WantsWheel = true
 	h.server(m)
 	h.srv.take()
-	h.update(wheel(true, testBarW+5, 2))
+	h.update(wheel(true, testTabX+5, testTabY+2))
 	w := h.srv.last(t, protocol.TypeWheel)
 	if w.Tab != "a" || !w.Up || w.X != 5 || w.Y != 2 {
 		t.Fatalf("wheel %+v", w)
@@ -156,7 +157,7 @@ func TestWheelGoesToAProgramThatWantsIt(t *testing.T) {
 }
 
 func TestWheelScrollsBackThroughHistory(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	h.update(wheel(true, 40, 3))
 	if n := h.pump(); n == 0 {
@@ -183,7 +184,7 @@ func TestWheelScrollsBackThroughHistory(t *testing.T) {
 }
 
 func TestWheelStopsAtTheOldestLine(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.fill(numbered(12), protocol.Cursor{Y: 8})
 	for range 5 {
 		h.update(wheel(true, 40, 3))
@@ -195,7 +196,7 @@ func TestWheelStopsAtTheOldestLine(t *testing.T) {
 }
 
 func TestKeyAfterScrollingReturnsToLiveAndIsSent(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	h.update(wheel(true, 40, 3))
 	h.pump()
@@ -210,7 +211,7 @@ func TestKeyAfterScrollingReturnsToLiveAndIsSent(t *testing.T) {
 }
 
 func TestScrollingBackHoldsAtMostTwoScreens(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.fill(numbered(500), protocol.Cursor{Y: 8})
 	for range 40 {
 		h.update(wheel(true, 40, 3))
@@ -225,7 +226,7 @@ func TestScrollingBackHoldsAtMostTwoScreens(t *testing.T) {
 }
 
 func TestGutterWhileScrolledBack(t *testing.T) {
-	h := start(t, withLineNumbers(t, "copy"), 120, 10, threeTabs)
+	h := start(t, withLineNumbers(t, "copy"), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	if h.m.gutter != 0 {
 		t.Fatalf("a gutter on the live screen: %q", h.tabRow(0))
@@ -257,7 +258,7 @@ func TestGutterWhileScrolledBack(t *testing.T) {
 }
 
 func TestGutterKeepsFullWidthHistory(t *testing.T) {
-	h := start(t, withLineNumbers(t, "copy"), 120, 10, threeTabs)
+	h := start(t, withLineNumbers(t, "copy"), 120, testWinH, threeTabs)
 	rows := numbered(50)
 	rows[30].Text = strings.Repeat("a", testTabW-1) + "Z"
 	h.fill(rows, protocol.Cursor{Y: 8})
@@ -266,15 +267,15 @@ func TestGutterKeepsFullWidthHistory(t *testing.T) {
 		t.Fatalf("cursor %+v", c)
 	}
 	cur := h.m.View().Cursor
-	if cur == nil || cur.X != 119 || cur.Y != 0 {
+	if cur == nil || cur.X != testTabX+testTabW-1 || cur.Y != testTabY {
 		t.Fatalf("the cursor in the last column isn't on screen: %+v", cur)
 	}
 	if row := h.tabRow(0); !strings.HasSuffix(row, "aZ") {
 		t.Fatalf("the last column isn't shown: %q", row)
 	}
 	h.copyKeys("v")
-	if !strings.Contains(h.view()[0], "Z") || !strings.Contains(h.view()[0], "\x1b[") {
-		t.Fatalf("no highlight: %q", h.view()[0])
+	if !strings.Contains(h.view()[testTabY], "Z") || !strings.Contains(h.view()[testTabY], "\x1b[") {
+		t.Fatalf("no highlight: %q", h.view()[testTabY])
 	}
 	// Back at the start of the row the view pans back.
 	h.copyKeys("v", "0")
@@ -284,7 +285,7 @@ func TestGutterKeepsFullWidthHistory(t *testing.T) {
 }
 
 func TestStreamingOutputLeavesAScrolledViewStill(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	h.update(wheel(true, 40, 3))
 	h.pump()
@@ -304,7 +305,7 @@ func TestStreamingOutputLeavesAScrolledViewStill(t *testing.T) {
 }
 
 func TestGutterInCopyModeNumbersTheCursorRow(t *testing.T) {
-	h := start(t, withLineNumbers(t, "copy"), 120, 10, threeTabs)
+	h := start(t, withLineNumbers(t, "copy"), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	h.press("ctrl+x")
 	h.pump()
@@ -328,7 +329,7 @@ func TestGutterInCopyModeNumbersTheCursorRow(t *testing.T) {
 }
 
 func TestGutterAlways(t *testing.T) {
-	h := start(t, withLineNumbers(t, "always"), 120, 10, threeTabs)
+	h := start(t, withLineNumbers(t, "always"), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	if h.m.gutter == 0 {
 		t.Fatal("no gutter with always")
@@ -355,7 +356,7 @@ func TestGutterAlways(t *testing.T) {
 }
 
 func TestGutterOff(t *testing.T) {
-	h := start(t, withLineNumbers(t, "off"), 120, 10, threeTabs)
+	h := start(t, withLineNumbers(t, "off"), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	h.srv.take()
 	h.press("ctrl+x")
@@ -372,11 +373,11 @@ func TestGutterOff(t *testing.T) {
 }
 
 func TestGutterNeverBesideTheBarOrStrip(t *testing.T) {
-	h := start(t, withLineNumbers(t, "always"), 120, 10, threeTabs)
+	h := start(t, withLineNumbers(t, "always"), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	rows := strings.Split(h.plain(), "\n")
-	if !strings.Contains(rows[1], "│   1  zsh") { // the border, the two-column edge, then the tab
-		t.Fatalf("the bar moved: %q", rows[1])
+	if !strings.Contains(rows[2], "│   1  zsh") { // under the title: the border, the two-column edge, then the tab
+		t.Fatalf("the bar moved: %q", rows[2])
 	}
 	if strip := ansi.Strip(rows[len(rows)-1]); strings.HasPrefix(strings.TrimSpace(strip), "1") {
 		t.Fatalf("a number in the strip: %q", strip)

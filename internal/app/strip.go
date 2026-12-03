@@ -30,7 +30,7 @@ func (m *Model) strip() string {
 	}
 	switch m.mode {
 	case modeCopy:
-		return m.copyStrip(mode, text, muted, hints)
+		return m.copyStrip(text, muted, hints)
 	case modeConfirm:
 		return text.Render(m.confirm.prompt)
 	case modeRename:
@@ -77,8 +77,9 @@ func (m *Model) strip() string {
 // renamePrefixWidth is where the rename text starts in the strip, for the cursor.
 const renamePrefixWidth = len("Rename ")
 
-// copyStrip is the strip in copy mode: the search being typed, or the keys.
-func (m *Model) copyStrip(mode, text, muted lipgloss.Style, hints func([][2]string) string) string {
+// copyStrip is the strip in copy mode: the search being typed, or a COPY
+// badge and the keys.
+func (m *Model) copyStrip(text, muted lipgloss.Style, hints func([][2]string) string) string {
 	c := m.copy
 	if c.search != nil {
 		return text.Render("/" + c.search.Value())
@@ -93,7 +94,7 @@ func (m *Model) copyStrip(mode, text, muted lipgloss.Style, hints func([][2]stri
 			{"/", "search"}, {"esc", "leave"},
 		}
 	}
-	s := mode.Render("Copy")
+	s := lipgloss.NewStyle().Foreground(m.theme.Background).Background(m.theme.CopyBadge).Bold(true).Render(" COPY ")
 	if back := m.copy.base - m.viewTop(); back > 0 {
 		s += " " + muted.Render("↑ "+strconv.Itoa(back))
 	}

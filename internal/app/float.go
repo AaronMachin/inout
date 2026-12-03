@@ -75,7 +75,7 @@ func (m *Model) termOrigin() (x, y int) {
 		bx, by, _, _ := m.floatRect()
 		return bx + 1, by + 2 // inside the border and below the row of floats
 	}
-	return m.barWidth(), 0
+	return m.tabOrigin()
 }
 
 // floatRect is the box in the window: inset from the tab area's sides, top
@@ -88,7 +88,8 @@ func (m *Model) floatRect() (x, y, w, h int) {
 		h = min(floatMinRows, tabH) // floatFits keeps it from showing below that
 		top = (tabH - h) / 2
 	}
-	return m.barWidth() + side, top, w, h
+	ox, oy := m.tabOrigin()
+	return ox + side, oy + top, w, h
 }
 
 // floatInner is the float's terminal size inside the box: less the border,

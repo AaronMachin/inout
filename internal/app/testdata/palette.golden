@@ -1,0 +1,30 @@
+╭──────────────────────────╮╭─ 2 · stage 1 plan · ~/inout ─────────────────────────────────────────────────────────────╮
+│ InOut                    ││> write the stage 1 plan, keep it to signatures and tests                                 │
+│   1  zsh                 ││                                                                                          │
+│      idle · ~/inout      ││⏺ I'm using the writing-plans skill to create the implementation plan.                    │
+│   2  stage 1 plan        ││                                                                                          │
+│      ~/inout             ││╭────────────────────────────────────────────────────────────────────────────────────────╮│
+│   3  日本語のメモ        │││ ❯                                                                                      ││
+│      idle · ~/notes/日記 │││ TABS                                                                                   ││
+│   4  make test           │││ 1  zsh                                                                           inout ││
+│      running · ~/notes   │││ 2  stage 1 plan                                                                  inout ││
+│                          │││ 3  日本語のメモ                                                                  notes ││
+│                          │││ 4  make test                                                                     notes ││
+│                          │││ ACTIONS                                                                                ││
+│                          │││ New tab                                                                         ctrl+t ││
+│                          │││ New Claude tab                                                            ctrl+space c ││
+│                          │││ Next tab                                                                  ctrl+shift+n ││
+│                          │││ Previous tab                                                              ctrl+shift+p ││
+│                          │││ Move tab earlier                                                         ctrl+alt+left ││
+│                          │││ Move tab later                                                          ctrl+alt+right ││
+│                          │││ Close tab                                                                 ctrl+space x ││
+│                          │││ Rename tab                                                                ctrl+space r ││
+│                          │││ Copy mode                                                                       ctrl+x ││
+│                          ││╰────────────────────────────────────────────────────────────────────────────────────────╯│
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+╰──────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────╯
+Palette  ctrl+j/k move  tab section  enter go  esc close

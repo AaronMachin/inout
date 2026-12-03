@@ -26,11 +26,12 @@ func typeText(h *harness, s string) {
 	}
 }
 
-// rowsOf is the palette box's rows, without the tab bar beside it.
+// rowsOf is the palette box's rows, without the tab bar beside it or the
+// frame above it.
 func rowsOf(h *harness) []string {
-	x, _, w, _ := h.m.paletteRect()
+	x, y, w, ht := h.m.paletteRect()
 	var out []string
-	for _, l := range strings.Split(h.plain(), "\n") {
+	for _, l := range strings.Split(h.plain(), "\n")[y : y+ht] {
 		r := []rune(l)
 		out = append(out, string(r[min(x, len(r)):min(x+w, len(r))]))
 	}
@@ -82,7 +83,7 @@ func TestPaletteScrollsToTheSelection(t *testing.T) {
 		t.Fatalf("the last row scrolls into view:\n%s", h.plain())
 	}
 	h.press("home")
-	if !strings.Contains(strings.Join(rowsOf(h), "\n"), "Tabs") {
+	if !strings.Contains(strings.Join(rowsOf(h), "\n"), "TABS") {
 		t.Fatalf("and back up with its title:\n%s", h.plain())
 	}
 }
@@ -505,10 +506,10 @@ func TestPaletteFitsSmallWindows(t *testing.T) {
 	for grid[bottom][left] != '╰' {
 		bottom++
 	}
-	if w, ht := right-left+1, bottom-top+1; w != 100 || ht != 34 {
-		t.Fatalf("palette box %d wide, %d tall; want 100 and 70%% of 49", w, ht)
+	if w, ht := right-left+1, bottom-top+1; w != 100 || ht != 32 {
+		t.Fatalf("palette box %d wide, %d tall; want 100 and 70%% of the tab's 47", w, ht)
 	}
-	if mid := (left + right) / 2; mid < 28+(200-28)/2-2 || mid > 28+(200-28)/2+2 {
+	if mid := (left + right) / 2; mid < 29+(200-30)/2-2 || mid > 29+(200-30)/2+2 {
 		t.Fatalf("not centred over the tab area: %d", mid)
 	}
 }
@@ -516,7 +517,7 @@ func TestPaletteFitsSmallWindows(t *testing.T) {
 // sgrColours reads the colours a styled string sets, as "38;2;r;g;b" runs.
 func firstSGR(t *testing.T, s string) string {
 	t.Helper()
-	s = strings.TrimPrefix(s, "\x1b[38;2;107;111;133m") // the muted colour Dim starts with
+	s = strings.TrimPrefix(s, "\x1b[38;2;139;144;168m") // the muted colour Dim starts with
 	i := strings.Index(s, "\x1b[")
 	if i < 0 {
 		t.Fatalf("no escape in %q", s)
@@ -554,8 +555,8 @@ func TestDimPlainCellsBecomeMuted(t *testing.T) {
 	if ansi.Strip(got) != "plain bold again" {
 		t.Fatalf("text changed: %q", got)
 	}
-	// 6b6f85 is the muted colour: 107,111,133.
-	if !strings.HasPrefix(got, "\x1b[38;2;107;111;133m") || strings.Count(got, "38;2;107;111;133") != 2 {
+	// 8b90a8 is the muted colour: 139,144,168.
+	if !strings.HasPrefix(got, "\x1b[38;2;139;144;168m") || strings.Count(got, "38;2;139;144;168") != 2 {
 		t.Fatalf("plain text and the text after a reset take the muted colour: %q", got)
 	}
 }

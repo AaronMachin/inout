@@ -1,0 +1,30 @@
+╭──────────────────────────╮╭─ 2 · stage 1 plan · ~/inout ─────────────────────────────────────────────────────────────╮
+│ InOut                    ││> write the stage 1 plan, keep it to signatures and tests                                 │
+│   1  zsh                 ││                                                                                          │
+│      idle · ~/inout      ││⏺ I'm using the writing-plans skill to create the implementation plan.                    │
+│   2  stage 1 plan        ││                                                                                          │
+│      ~/inout             ││⏺ Read(docs/specs/inout-design.md)                                                        │
+│   3  日本語のメモ        ││  ⎿ Read 171 lines                                                                        │
+│      idle · ~/notes/日記 ││                                                                                          │
+│   4  make test           ││                                                                                          │
+│      running · ~/notes   ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││   ╭────────────────────────────────────────────────────────────────────────────────────╮ │
+│                          ││   │ ctrl+space                                                              esc closes │ │
+│                          ││   │                                                                                    │ │
+│                          ││   │ TABS                    CLAUDE              VIEW                                   │ │
+│                          ││   │ t    New tab            c  New Claude tab   [           Copy mode                  │ │
+│                          ││   │ n    Next tab                               b           Tab bar                    │ │
+│                          ││   │ p    Previous tab                           : /         Command palette            │ │
+│                          ││   │ 1-9  Go to tab 1-9                          \           Floating terminal          │ │
+│                          ││   │ <    Move tab earlier                       R           Rail mode                  │ │
+│                          ││   │ >    Move tab later                         z           Zoom                       │ │
+│                          ││   │ x    Close tab                              d           Detach                     │ │
+│                          ││   │ r    Rename tab                             Q           Quit InOut                 │ │
+│                          ││   │                                             ctrl+space  Send ctrl+space to the tab │ │
+│                          ││   │                                             direct key  Send it to the tab         │ │
+│                          ││   ╰────────────────────────────────────────────────────────────────────────────────────╯ │
+│                          ││                                                                                          │
+╰──────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────╯
+Commands  ctrl+space commands  ctrl+\ floating terminal  ctrl+t new  ctrl+shift+n next  ctrl+shift+p previous  ctrl+alt…

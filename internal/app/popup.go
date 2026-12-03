@@ -4,38 +4,79 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
-// popup draws the key popup: the keys after the prefix, one column per
-// group, or the groups one under another when the columns don't fit the tab.
+// popup draws the key popup on the raised background: the prefix and how
+// to close it, then the keys after the prefix, one column per group, or the
+// groups one under another when the columns don't fit the tab.
 func (m *Model) popup() string {
 	t := m.theme
-	title := lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
-	keyStyle := lipgloss.NewStyle().Foreground(t.Accent)
-	label := lipgloss.NewStyle().Foreground(t.Text)
-	var columns []string
+	base := lipgloss.NewStyle().Background(t.Raised)
+	title, keyStyle, label := base.Foreground(t.Muted), base.Foreground(t.Accent).Bold(true), base.Foreground(t.Text)
+	var columns [][]string
+	var widths []int
 	for _, g := range m.keymap.Popup() {
 		keyW := 0
 		for _, it := range g.Items {
 			keyW = max(keyW, lipgloss.Width(it.Key))
 		}
-		lines := []string{title.Render(g.Title)}
+		lines := []string{title.Render(strings.ToUpper(g.Title))}
 		for _, it := range g.Items {
-			pad := strings.Repeat(" ", keyW-lipgloss.Width(it.Key))
-			lines = append(lines, keyStyle.Render(it.Key)+pad+"  "+label.Render(it.Label))
+			pad := strings.Repeat(" ", keyW-lipgloss.Width(it.Key)+2)
+			lines = append(lines, keyStyle.Render(it.Key)+base.Render(pad)+label.Render(it.Label))
 		}
-		columns = append(columns, strings.Join(lines, "\n"))
+		w := 0
+		for _, l := range lines {
+			w = max(w, ansi.StringWidth(l))
+		}
+		columns, widths = append(columns, lines), append(widths, w)
 	}
-	box := lipgloss.NewStyle().Border(t.Edge).BorderForeground(t.Border).Padding(0, 1)
-	gap := lipgloss.NewStyle().PaddingLeft(3)
-	side := columns[0]
-	for _, c := range columns[1:] {
-		side = lipgloss.JoinHorizontal(lipgloss.Top, side, gap.Render(c))
+	const gap = 3
+	side := 0
+	for _, w := range widths {
+		side += w + gap
 	}
-	if tabW, _ := m.tabArea(); lipgloss.Width(side)+4 <= tabW-2 {
-		return box.Render(side)
+	var body []string
+	if tabW, _ := m.tabArea(); side-gap+4 <= tabW-2 {
+		for row := 0; ; row++ {
+			line, more := "", false
+			for i, c := range columns {
+				cell := ""
+				if row < len(c) {
+					cell, more = c[row], true
+				}
+				if i > 0 {
+					line += base.Render(strings.Repeat(" ", gap))
+				}
+				line += fitStyled(cell, widths[i], base)
+			}
+			if !more {
+				break
+			}
+			body = append(body, line)
+		}
+	} else {
+		for i, c := range columns {
+			if i > 0 {
+				body = append(body, "")
+			}
+			body = append(body, c...)
+		}
 	}
-	return box.Render(strings.Join(columns, "\n\n"))
+	inner := 0
+	for _, l := range body {
+		inner = max(inner, ansi.StringWidth(l))
+	}
+	head := keyStyle.Render(m.keymap.Prefix())
+	if closes := title.Render("esc closes"); ansi.StringWidth(head)+ansi.StringWidth(closes)+1 <= inner {
+		head = fitStyled(head, inner-ansi.StringWidth(closes), base) + closes
+	}
+	out := make([]string, 0, len(body)+2)
+	for _, l := range append([]string{head, ""}, body...) {
+		out = append(out, base.Render(" ")+fitStyled(l, inner, base)+base.Render(" "))
+	}
+	return lipgloss.NewStyle().Border(t.Edge).BorderForeground(t.Accent).BorderBackground(t.Raised).Render(strings.Join(out, "\n"))
 }
 
 // popupRect is where the popup goes: in the corner the settings name, one
@@ -43,15 +84,15 @@ func (m *Model) popup() string {
 func (m *Model) popupRect() (x, y, w, h int) {
 	p := m.popup()
 	w, h = lipgloss.Width(p), lipgloss.Height(p)
-	tabX := m.barWidth()
+	tabX, tabY := m.tabOrigin()
 	tabW, tabH := m.tabArea()
-	x, y = tabX+1, 1
+	x, y = tabX+1, tabY+1
 	corner := m.set.KeyPopup.Corner
 	if strings.HasSuffix(corner, "right") {
 		x = tabX + tabW - 1 - w
 	}
 	if strings.HasPrefix(corner, "bottom") {
-		y = tabH - 1 - h
+		y = tabY + tabH - 1 - h
 	}
-	return max(x, tabX), max(y, 0), w, h
+	return max(x, tabX), max(y, tabY), w, h
 }

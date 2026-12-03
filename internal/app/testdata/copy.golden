@@ -1,0 +1,30 @@
+╭──────────────────────────╮╭─ 2 · stage 1 plan · ~/inout ─────────────────────────────────────────────────────────────╮
+│ InOut                    ││    6 > write the stage 1 plan, keep it to signatures and tests                           │
+│   1  zsh                 ││    5                                                                                     │
+│      idle · ~/inout      ││    4 ⏺ I'm using the writing-plans skill to create the implementation plan.              │
+│   2  stage 1 plan        ││    3                                                                                     │
+│      ~/inout             ││    2 ⏺ Read(docs/specs/inout-design.md)                                                  │
+│   3  日本語のメモ        ││    1   ⎿ Read 171 lines                                                                  │
+│      idle · ~/notes/日記 ││    7                                                                                     │
+│   4  make test           ││    1                                                                                     │
+│      running · ~/notes   ││    2                                                                                     │
+│                          ││    3                                                                                     │
+│                          ││    4                                                                                     │
+│                          ││    5                                                                                     │
+│                          ││    6                                                                                     │
+│                          ││    7                                                                                     │
+│                          ││    8                                                                                     │
+│                          ││    9                                                                                     │
+│                          ││   10                                                                                     │
+│                          ││   11                                                                                     │
+│                          ││   12                                                                                     │
+│                          ││   13                                                                                     │
+│                          ││   14                                                                                     │
+│                          ││   15                                                                                     │
+│                          ││   16                                                                                     │
+│                          ││   17                                                                                     │
+│                          ││   18                                                                                     │
+│                          ││   19                                                                                     │
+│                          ││   20                                                                                     │
+╰──────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────╯
+ COPY   hjkl w b e f {} move  v V ctrl+v select  y copy  / n N search  q leave

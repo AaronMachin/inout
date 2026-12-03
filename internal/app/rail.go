@@ -35,34 +35,37 @@ func (m *Model) railSpan(from, to int) int {
 	return rows
 }
 
-// rail draws the tab bar as a rail, tabH rows with its border: a symbol per
-// tab, the focused one highlighted, and a rule in the next project's colour
-// between projects.
-func (m *Model) rail(tabH int) string {
+// rail draws the tab bar as a rail, bodyH rows with its border: the app's
+// initials, then a symbol per tab, the selected one marked with its
+// project's colour, and a rule in the next project's colour between projects.
+func (m *Model) rail(bodyH int) string {
 	t := m.theme
-	rows := m.barRows(tabH)
+	base := lipgloss.NewStyle().Background(t.Surface)
+	rows := m.barRowsIn(bodyH)
 	sel := m.barSelection()
-	blank := strings.Repeat(" ", railInner)
-	var out []string
-	for i := m.barTop; i < len(m.tabs) && len(out) < rows; i++ {
+	out := []string{base.Foreground(t.Accent).Bold(true).Render(fit(appTitleShort, railInner))}
+	for i := m.barTop; i < len(m.tabs) && len(out) < rows+1; i++ {
 		tab := m.tabs[i]
 		if i > m.barTop && m.newProject(i) {
-			out = append(out, lipgloss.NewStyle().Foreground(m.projectColour(tab)).Render(strings.Repeat("─", railInner)))
-			if len(out) == rows {
+			out = append(out, base.Foreground(m.projectColour(tab)).Render(strings.Repeat("─", railInner)))
+			if len(out) == rows+1 {
 				break
 			}
 		}
-		style := lipgloss.NewStyle().Foreground(t.Text)
+		bg := base
+		mark := bg.Render(" ")
+		if i == sel {
+			bg = base.Background(t.Selected)
+			mark = bg.Foreground(m.projectColour(tab)).Render("▎")
+		}
+		style := bg.Foreground(t.Text)
 		if tab.ID == m.focused {
 			style = style.Foreground(t.Accent).Bold(true)
 		}
-		if i == sel {
-			style = style.Background(t.Selected)
-		}
-		out = append(out, style.Render(fit(" "+railSymbol(tab.Kind), railInner)))
+		out = append(out, mark+style.Render(fit(railSymbol(tab.Kind), railInner-1)))
 	}
-	for len(out) < rows {
-		out = append(out, blank)
+	for len(out) < rows+1 {
+		out = append(out, base.Render(strings.Repeat(" ", railInner)))
 	}
 	return m.barFrame(out)
 }

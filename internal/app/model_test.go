@@ -181,13 +181,13 @@ func quits(cmd tea.Cmd) bool {
 func TestFirstTabsShowsTheFirstTab(t *testing.T) {
 	h := start(t, testSettings(t), 120, 30, threeTabs)
 	show := h.srv.last(t, protocol.TypeShow)
-	if show.Focused != "a" || len(show.Shown) != 1 || show.Shown[0] != (protocol.ShownTab{Tab: "a", Cols: 92, Rows: 29}) {
+	if show.Focused != "a" || len(show.Shown) != 1 || show.Shown[0] != (protocol.ShownTab{Tab: "a", Cols: 90, Rows: 27}) {
 		t.Fatalf("show %+v", show)
 	}
 	h.update(tea.WindowSizeMsg{Width: 50, Height: 20})
 	show = h.srv.last(t, protocol.TypeShow)
-	if show.Shown[0] != (protocol.ShownTab{Tab: "a", Cols: 50, Rows: 19}) {
-		t.Fatalf("a narrow window has no tab bar, so the tab is the full width: %+v", show)
+	if show.Shown[0] != (protocol.ShownTab{Tab: "a", Cols: 48, Rows: 17}) {
+		t.Fatalf("a narrow window has no tab bar, so the tab is the full width less its frame: %+v", show)
 	}
 }
 
@@ -445,9 +445,9 @@ func TestPopupCorners(t *testing.T) {
 			h := start(t, s, 120, 30, threeTabs)
 			h.press("ctrl+space")
 			x, y, w, ht := h.m.popupRect()
-			const tabX, tabW, tabH = 28, 92, 29
-			left, top := x == tabX+1, y == 1
-			right, bottom := x+w == tabX+tabW-1, y+ht == tabH-1
+			const tabX, tabY, tabW, tabH = 29, 1, 90, 27 // inside the frame
+			left, top := x == tabX+1, y == tabY+1
+			right, bottom := x+w == tabX+tabW-1, y+ht == tabY+tabH-1
 			want := map[string]bool{
 				"top-left": left && top, "top-right": right && top,
 				"bottom-left": left && bottom, "bottom-right": right && bottom,
@@ -511,7 +511,7 @@ func screenOf(tab string, rows int, lines map[int]string) protocol.Message {
 }
 
 func TestScreenUpdates(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.server(screenOf("a", 9, map[int]string{0: "first", 1: "second", 2: "third"}))
 	h.server(protocol.Message{Type: protocol.TypeScreen, Tab: "a", Rows: 9, Lines: map[int]string{1: "changed"}})
 	p := h.plain()
@@ -548,7 +548,7 @@ func TestSmallWindows(t *testing.T) {
 					t.Errorf("%v after %v: line %d is %d wide: %q", size, keys, i, ansi.StringWidth(l), ansi.Strip(l))
 				}
 			}
-			if strings.Contains(h.plain(), "/home/me/one") || strings.Contains(h.plain(), "~/one") {
+			if strings.Contains(h.plain(), "InOut") || strings.Contains(h.plain(), "idle") {
 				t.Errorf("%v: drew the tab bar", size)
 			}
 			h.press("esc")

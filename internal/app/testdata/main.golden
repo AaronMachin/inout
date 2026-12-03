@@ -1,0 +1,30 @@
+╭──────────────────────────╮╭─ 2 · stage 1 plan · ~/inout ─────────────────────────────────────────────────────────────╮
+│ InOut                    ││> write the stage 1 plan, keep it to signatures and tests                                 │
+│   1  zsh                 ││                                                                                          │
+│      idle · ~/inout      ││⏺ I'm using the writing-plans skill to create the implementation plan.                    │
+│   2  stage 1 plan        ││                                                                                          │
+│      ~/inout             ││⏺ Read(docs/specs/inout-design.md)                                                        │
+│   3  日本語のメモ        ││  ⎿ Read 171 lines                                                                        │
+│      idle · ~/notes/日記 ││                                                                                          │
+│   4  make test           ││                                                                                          │
+│      running · ~/notes   ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+│                          ││                                                                                          │
+╰──────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────╯
+ctrl+space commands  ctrl+\ floating terminal  ctrl+t new  ctrl+shift+n next  ctrl+shift+p previous  ctrl+alt+left move…

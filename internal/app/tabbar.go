@@ -17,65 +17,85 @@ const edgeCols = 2
 // floatMark ends the first row of a tab with a floating terminal in the full bar.
 const floatMark = " ⌗ "
 
-// tabBar draws the tab bar, barW columns by tabH rows, border included: the
-// full bar, or a rail when barW is that narrow. The border takes the focused
-// tab's project colour, as the edge beside the terminal.
-func (m *Model) tabBar(barW, tabH int) string {
+// barTitle is the row at the top of the full bar, and appTitleShort the
+// rail's.
+const barTitle, appTitleShort = "InOut", "IO"
+
+// tabBar draws the tab bar, barW columns by bodyH rows, border included: the
+// full bar, or a rail when barW is that narrow. Under the app's name each
+// tab takes two rows: its number and name, then its state and folder.
+func (m *Model) tabBar(barW, bodyH int) string {
 	if m.railShown() {
-		return m.rail(tabH)
+		return m.rail(bodyH)
 	}
 	inner := barW - 2
 	textW := inner - edgeCols
-	rows := m.barRows(tabH)
 	t := m.theme
-	var out []string
+	base := lipgloss.NewStyle().Background(t.Surface)
+	out := []string{base.Foreground(t.Accent).Bold(true).Render(fit(" "+barTitle, inner))}
+	rows := m.barRowsIn(bodyH)
 	sel := m.barSelection()
-	for i := m.barTop; i < len(m.tabs) && len(out)+2 <= rows; i++ {
+	for i := m.barTop; i < len(m.tabs) && len(out)+1 <= rows; i++ {
 		tab := m.tabs[i]
-		num := strconv.Itoa(i + 1)
-		first := " " + num + "  " + tab.Name
-		indent := strings.Repeat(" ", len(num)+3)
-		status := ""
-		if tab.Kind == "shell" {
-			status = "idle"
-			if tab.Running {
-				status = "running"
-			}
-		}
-		room := textW - len(indent) - 1
-		if status != "" {
-			room -= len(status) + 1
-		}
-		dir := folder(tab.Cwd, m.home, max(room, 1))
-		second := indent + dir
-		if status != "" {
-			second += strings.Repeat(" ", max(textW-1-ansi.StringWidth(second)-len(status), 1)) + status
-		}
-		name := lipgloss.NewStyle().Foreground(t.Text)
-		if tab.ID == m.focused {
-			name = name.Foreground(t.Accent).Bold(true)
-		}
-		detail := lipgloss.NewStyle().Foreground(t.Muted)
+		bg := base
 		if i == sel {
-			name, detail = name.Background(t.Selected), detail.Background(t.Selected)
+			bg = base.Background(t.Selected)
 		}
-		edge := lipgloss.NewStyle().Background(m.projectColour(tab)).Render(strings.Repeat(" ", edgeCols))
-		top := name.Render(fit(first, textW))
-		if m.floatFor(tab.ID) != "" && textW > ansi.StringWidth(floatMark) {
+		name, muted := bg.Foreground(t.Text), bg.Foreground(t.Muted)
+		if tab.ID == m.focused {
+			name = name.Bold(true)
+		}
+		num := strconv.Itoa(i + 1)
+		top := muted.Render(" "+num+"  ") + name.Render(tab.Name)
+		mark := ""
+		if m.floatFor(tab.ID) != "" && textW > ansi.StringWidth(floatMark)+len(num)+3 {
 			// The tab has a floating terminal.
-			top = name.Render(fit(first, textW-ansi.StringWidth(floatMark))) + detail.Render(floatMark)
+			mark = muted.Render(floatMark)
 		}
-		out = append(out, edge+top, edge+detail.Render(fit(second, textW)))
+		top = fitStyled(top, textW-ansi.StringWidth(mark), bg) + mark
+		edge := lipgloss.NewStyle().Background(m.projectColour(tab)).Render(strings.Repeat(" ", edgeCols))
+		out = append(out, edge+top, edge+fitStyled(m.tabDetail(tab, len(num)+3, textW, bg), textW, bg))
 	}
-	for len(out) < rows {
-		out = append(out, strings.Repeat(" ", max(inner, 0)))
+	for len(out) < rows+1 {
+		out = append(out, base.Render(strings.Repeat(" ", max(inner, 0))))
 	}
 	return m.barFrame(out)
 }
 
+// tabDetail is a tab's second row in the bar, indented to line up with its
+// name: "running · <folder>" or "idle · <folder>" for a shell, the folder
+// for anything else.
+func (m *Model) tabDetail(tab protocol.TabInfo, indent, width int, bg lipgloss.Style) string {
+	muted := bg.Foreground(m.theme.Muted)
+	s := muted.Render(strings.Repeat(" ", indent))
+	room := width - indent - 1
+	if tab.Kind == "shell" {
+		status, style := "idle", muted
+		if tab.Running {
+			status, style = "running", bg.Foreground(m.theme.Running)
+		}
+		s += style.Render(status)
+		room -= len(status) + 3
+		if room < 1 || tab.Cwd == "" {
+			return s
+		}
+		s += muted.Render(" · ")
+	}
+	return s + muted.Render(folder(tab.Cwd, m.home, max(room, 1)))
+}
+
+// fitStyled pads or cuts a styled row to exactly width cells, padding with bg.
+func fitStyled(s string, width int, bg lipgloss.Style) string {
+	if width <= 0 {
+		return ""
+	}
+	s = ansi.Truncate(s, width, "…")
+	return s + bg.Render(strings.Repeat(" ", max(width-ansi.StringWidth(s), 0)))
+}
+
 // barFrame puts the bar's border round rows.
 func (m *Model) barFrame(rows []string) string {
-	return lipgloss.NewStyle().Border(m.theme.Edge).BorderForeground(m.focusedColour()).Render(strings.Join(rows, "\n"))
+	return lipgloss.NewStyle().Border(m.theme.Edge).BorderForeground(m.theme.Border).Render(strings.Join(rows, "\n"))
 }
 
 // projectColour is a tab's project colour, or the muted colour before the
@@ -87,17 +107,12 @@ func (m *Model) projectColour(tab protocol.TabInfo) color.Color {
 	return lipgloss.Color(tab.Colour)
 }
 
-// focusedColour is the focused tab's project colour, or the border colour
-// when no tab has one.
-func (m *Model) focusedColour() color.Color {
-	if i := m.focusedIndex(); i >= 0 && m.tabs[i].Colour != "" {
-		return m.projectColour(m.tabs[i])
-	}
-	return m.theme.Border
-}
+// barRowsIn is how many rows inside the bar's border, under its title,
+// there are for tabs in a bar bodyH rows high.
+func (m *Model) barRowsIn(bodyH int) int { return max(bodyH-3, 0) }
 
-// barRows is how many rows inside the bar's border there are for tabs.
-func (m *Model) barRows(tabH int) int { return max(tabH-2, 0) }
+// barRows is barRowsIn for the window's bar.
+func (m *Model) barRows() int { return m.barRowsIn(m.bodyRows()) }
 
 // barSelection is the tab the bar highlights: the selection in tab bar
 // mode, otherwise the focused tab.
@@ -110,12 +125,11 @@ func (m *Model) barSelection() int {
 
 // scrollBar moves the bar's first visible tab so the selection is in view.
 func (m *Model) scrollBar() {
-	_, tabH := m.tabArea()
 	if m.railShown() {
-		m.scrollRail(m.barRows(tabH))
+		m.scrollRail(m.barRows())
 		return
 	}
-	fits := max(m.barRows(tabH)/2, 1)
+	fits := max(m.barRows()/2, 1)
 	sel := m.barSelection()
 	if sel < 0 {
 		m.barTop = 0

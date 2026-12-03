@@ -50,7 +50,7 @@ func (h *harness) wantCopied(want ...string) {
 
 func copyHarness(t *testing.T, s settings.Settings, rows []protocol.PlainLine, cursor protocol.Cursor) *harness {
 	t.Helper()
-	h := start(t, s, 120, 10, threeTabs)
+	h := start(t, s, 120, testWinH, threeTabs)
 	h.fill(rows, cursor)
 	h.copyKeys("ctrl+x")
 	if h.m.mode != modeCopy {
@@ -223,7 +223,7 @@ func TestSearchFindsALine500RowsBack(t *testing.T) {
 func TestCopyModeStripListsTheKeys(t *testing.T) {
 	h := copyHarness(t, testSettings(t), numbered(50), protocol.Cursor{Y: 8})
 	p := h.plain()
-	for _, want := range []string{"Copy", "select", "copy", "search", "leave"} {
+	for _, want := range []string{"COPY", "select", "copy", "search", "leave"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("strip lacks %q:\n%s", want, p)
 		}
@@ -231,7 +231,7 @@ func TestCopyModeStripListsTheKeys(t *testing.T) {
 }
 
 func TestPrefixBracketStartsCopyMode(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.fill(numbered(50), protocol.Cursor{Y: 8})
 	h.copyKeys("ctrl+space", "[")
 	if h.m.mode != modeCopy {
@@ -240,13 +240,13 @@ func TestPrefixBracketStartsCopyMode(t *testing.T) {
 }
 
 func TestMouseDragCopies(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.fill(screenRows("abcdef", "ghijkl"), protocol.Cursor{})
-	h.update(tea.MouseClickMsg{X: testBarW + 1, Y: 0, Button: tea.MouseLeft})
+	h.update(tea.MouseClickMsg{X: testTabX + 1, Y: testTabY, Button: tea.MouseLeft})
 	h.pump()
 	g := h.m.gutter
-	h.update(tea.MouseMotionMsg{X: testBarW + g + 2, Y: 1, Button: tea.MouseLeft})
-	h.update(tea.MouseReleaseMsg{X: testBarW + g + 2, Y: 1, Button: tea.MouseLeft})
+	h.update(tea.MouseMotionMsg{X: testTabX + g + 2, Y: testTabY + 1, Button: tea.MouseLeft})
+	h.update(tea.MouseReleaseMsg{X: testTabX + g + 2, Y: testTabY + 1, Button: tea.MouseLeft})
 	h.pump()
 	h.wantCopied("bcdef\nghi")
 	if h.m.mode != modeTab {
@@ -256,8 +256,8 @@ func TestMouseDragCopies(t *testing.T) {
 	// A click without a drag copies nothing and leaves nothing behind, and
 	// never resizes the tab for a gutter.
 	h.srv.take()
-	h.update(tea.MouseClickMsg{X: testBarW + 1, Y: 0, Button: tea.MouseLeft})
-	h.update(tea.MouseReleaseMsg{X: testBarW + 1, Y: 0, Button: tea.MouseLeft})
+	h.update(tea.MouseClickMsg{X: testTabX + 1, Y: testTabY, Button: tea.MouseLeft})
+	h.update(tea.MouseReleaseMsg{X: testTabX + 1, Y: testTabY, Button: tea.MouseLeft})
 	h.pump()
 	h.wantCopied()
 	if h.m.mode != modeTab || h.m.gutter != 0 {
@@ -278,7 +278,7 @@ func TestPasteInCopyModeIsDropped(t *testing.T) {
 
 func TestCopyModeStartsWhereTheViewIs(t *testing.T) {
 	for _, keys := range [][]string{{"ctrl+x"}, {"ctrl+space", "["}} {
-		h := start(t, testSettings(t), 120, 10, threeTabs)
+		h := start(t, testSettings(t), 120, testWinH, threeTabs)
 		h.fill(numbered(50), protocol.Cursor{Y: 8})
 		for range 4 {
 			h.update(wheel(true, 40, 3))
@@ -309,7 +309,7 @@ func TestStreamingWhileInCopyModeCopiesWhatYouSelected(t *testing.T) {
 }
 
 func TestCopyWithAFullHistory(t *testing.T) {
-	h := start(t, testSettings(t), 120, 10, threeTabs)
+	h := start(t, testSettings(t), 120, testWinH, threeTabs)
 	h.keep = 100
 	h.fill(numbered(109), protocol.Cursor{Y: 8})
 	for i := range 300 {
