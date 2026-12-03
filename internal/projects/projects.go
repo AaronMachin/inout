@@ -5,6 +5,7 @@ package projects
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"os"
 	"os/exec"
@@ -21,24 +22,27 @@ import (
 const rootTimeout = 2 * time.Second
 
 // Root is the git root of dir, the main checkout's root for a worktree, or
-// "" when dir is not in a repository (or git can't answer in time). A folder
-// outside git is not a project.
-func Root(dir string) string {
+// "" when dir is not in a repository. A folder outside git is not a project.
+// answered is false when git could not say (it timed out or is not
+// installed), so the "" is a guess that is worth asking again later.
+func Root(dir string) (root string, answered bool) {
 	if dir == "" {
-		return ""
+		return "", true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), rootTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
 	if err != nil {
-		return ""
+		var exit *exec.ExitError
+		// git ran and said no (exit 128): not a repository. Anything else is no answer.
+		return "", errors.As(err, &exit) && ctx.Err() == nil
 	}
 	common := strings.TrimSpace(string(out))
 	if filepath.Base(common) != ".git" {
 		// A bare repository or a layout we don't know: no checkout to name.
-		return ""
+		return "", true
 	}
-	return filepath.Dir(common)
+	return filepath.Dir(common), true
 }
 
 // Colours is each project's colour, saved at a path as {"<root>": "#7dcfff"}.

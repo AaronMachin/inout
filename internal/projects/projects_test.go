@@ -28,7 +28,7 @@ func real(t *testing.T, p string) string {
 
 func TestRootPlainDir(t *testing.T) {
 	dir := real(t, t.TempDir())
-	if got := Root(dir); got != "" {
+	if got, answered := Root(dir); got != "" || !answered {
 		t.Errorf("Root(%q) = %q, want \"\": outside git is not a project", dir, got)
 	}
 }
@@ -40,7 +40,7 @@ func TestRootRepoSubfolder(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := Root(sub); got != repo {
+	if got, _ := Root(sub); got != repo {
 		t.Errorf("Root(%q) = %q, want %q", sub, got, repo)
 	}
 }
@@ -54,13 +54,13 @@ func TestRootWorktree(t *testing.T) {
 	git(t, repo, "commit", "-q", "--allow-empty", "-m", "first")
 	tree := filepath.Join(real(t, t.TempDir()), "a-worktree")
 	git(t, repo, "worktree", "add", "-q", tree)
-	if got := Root(tree); got != repo {
+	if got, _ := Root(tree); got != repo {
 		t.Errorf("Root(worktree) = %q, want the main checkout %q", got, repo)
 	}
 }
 
 func TestRootMissingDir(t *testing.T) {
-	if got := Root("/no/such/folder"); got != "" {
+	if got, _ := Root("/no/such/folder"); got != "" {
 		t.Errorf("got %q", got)
 	}
 }

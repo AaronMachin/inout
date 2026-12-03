@@ -507,7 +507,7 @@ func TestTabsProjectLookupRunsOncePerFolder(t *testing.T) {
 	setup(t)
 	ts := newTabs(t)
 	var runs atomic.Int64
-	ts.rootOf = func(dir string) string { runs.Add(1); return "" }
+	ts.rootOf = func(dir string) (string, bool) { runs.Add(1); return "", true }
 	dir := resolved(t)
 	tab, err := ts.New("shell", dir, "", nil)
 	if err != nil {
@@ -555,7 +555,7 @@ func TestSlowProjectLookupHoldsUpNeitherOutputNorDetach(t *testing.T) {
 	setup(t)
 	ts := NewTabs(settings.Settings{Shell: "/bin/sh", Scrollback: 1000})
 	release := make(chan struct{})
-	ts.rootOf = func(dir string) string { <-release; return "" }
+	ts.rootOf = func(dir string) (string, bool) { <-release; return "", true }
 	t.Cleanup(ts.CloseAll)
 	t.Cleanup(func() { close(release) }) // runs first, so a stuck lookup can't hold CloseAll
 	tab, err := ts.New("shell", resolved(t), "", nil)
@@ -572,4 +572,56 @@ func TestSlowProjectLookupHoldsUpNeitherOutputNorDetach(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("DetachAll waited on a project lookup")
 	}
+}
+
+func TestLookupFinishingAfterDetachWritesNothing(t *testing.T) {
+	setup(t)
+	ts := NewTabs(settings.Settings{Shell: "/bin/sh", Scrollback: 1000})
+	repo := repoIn(t, "late")
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	ts.rootOf = func(dir string) (string, bool) {
+		once.Do(func() { close(started) })
+		<-release
+		return repo, true
+	}
+	t.Cleanup(ts.CloseAll)
+	tab, err := ts.New("shell", resolved(t), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	ts.DetachAll()
+	late := make(chan struct{})
+	go func() { ts.resolveProject(tab.Record.ID, tab.Record.Cwd); close(late) }()
+	close(release)
+	<-late
+	time.Sleep(2 * saveDelay)
+	if _, err := os.Stat(paths.Projects()); !os.IsNotExist(err) {
+		t.Errorf("projects.json written after DetachAll (stat err %v)", err)
+	}
+	if ts.colours != nil && ts.colours.For("/probe") != theme.ProjectColours[0] {
+		t.Errorf("the late lookup used up a colour")
+	}
+}
+
+func TestLookupGitCouldNotAnswerIsAskedAgain(t *testing.T) {
+	setup(t)
+	ts := newTabs(t)
+	var calls atomic.Int64
+	repo := repoIn(t, "slow")
+	ts.rootOf = func(dir string) (string, bool) {
+		if calls.Add(1) == 1 {
+			return "", false // timed out
+		}
+		return repo, true
+	}
+	tab, err := ts.New("shell", resolved(t), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tab.Record.ID
+	eventually(t, 10*time.Second, "the tab to get the repo's project after the retry", func() bool {
+		return ts.Get(id).Record.Project == repo && ts.Get(id).Colour != ""
+	})
 }

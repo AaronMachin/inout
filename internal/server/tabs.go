@@ -98,7 +98,7 @@ type Tabs struct {
 
 	// rootOf finds a folder's project root; projects.Root, which runs git,
 	// unless a test says otherwise. Its answers are kept per folder.
-	rootOf      func(dir string) string
+	rootOf      func(dir string) (root string, answered bool)
 	projMu      sync.Mutex
 	roots       map[string]string
 	coloursOnce sync.Once
@@ -506,17 +506,25 @@ func (ts *Tabs) refreshProject(id string) {
 // a project: the tab is named for the folder, takes no colour (the app draws
 // it muted) and nothing is saved in projects.json.
 func (ts *Tabs) resolveProject(id, cwd string) {
+	root, answered := ts.projectRoot(cwd)
+	ts.mu.Lock()
+	e := ts.tabs[id]
+	// A lookup that finishes after the tab went, or the server began
+	// stopping, takes no colour and writes nothing: projects.json has one
+	// writer, and a new server may already be running.
+	if e == nil || ts.closed {
+		ts.mu.Unlock()
+		return
+	}
 	project, colour := cwd, ""
-	if root := ts.projectRoot(cwd); root != "" {
+	if root != "" {
 		ts.coloursOnce.Do(func() { ts.colours = projects.Load(paths.Projects()) })
 		project, colour = root, ts.colours.For(root)
 	}
-	ts.mu.Lock()
-	e := ts.tabs[id]
-	changed := false
-	if e != nil {
-		changed = e.tab.Record.Project != project || e.tab.Colour != colour
-		e.tab.Record.Project, e.tab.Colour, e.projectCwd = project, colour, cwd
+	changed := e.tab.Record.Project != project || e.tab.Colour != colour
+	e.tab.Record.Project, e.tab.Colour = project, colour
+	if answered {
+		e.projectCwd = cwd // otherwise it is asked again at the next refresh
 	}
 	ts.mu.Unlock()
 	if changed {
@@ -525,19 +533,22 @@ func (ts *Tabs) resolveProject(id, cwd string) {
 	}
 }
 
-// projectRoot is the project root of dir, looked up the first time only.
-func (ts *Tabs) projectRoot(dir string) string {
+// projectRoot is the project root of dir. Real answers are kept per folder,
+// so git runs once for each; a lookup git couldn't answer is not kept.
+func (ts *Tabs) projectRoot(dir string) (string, bool) {
 	ts.projMu.Lock()
 	root, ok := ts.roots[dir]
 	ts.projMu.Unlock()
 	if ok {
-		return root
+		return root, true
 	}
-	root = ts.rootOf(dir)
-	ts.projMu.Lock()
-	ts.roots[dir] = root
-	ts.projMu.Unlock()
-	return root
+	root, answered := ts.rootOf(dir)
+	if answered {
+		ts.projMu.Lock()
+		ts.roots[dir] = root
+		ts.projMu.Unlock()
+	}
+	return root, answered
 }
 
 // exited drops a tab whose program has exited, with its exit file and log.
