@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Everything in stage 1's Global Constraints still holds (`docs/superpowers/plans/2026-12-02-stage-1-terminal.md`).
-- Work on a branch `stage-2` made from `main`. Every task commits there. No pull requests: at the end the branch is rebased on `main`, `main` fast-forwarded to it and pushed (Task 22).
+- Work on a branch `stage-2` made from `main`. Every task commits there. No pull requests: at the end the branch is rebased on `main`, `main` fast-forwarded to it and pushed (Task 23).
 - `inout hook` never holds Claude up: it always exits 0, gives up on the server after 1 s in total, never starts a server, and writes nothing to stdout except the SessionStart note.
 - The commands Claude runs (`look`, `offer`, `tab new`, `goto`, `notes-path`) never start a server. Outside an InOut tab, or with no server answering, each says so on stderr in the words its task gives and exits 1.
 - A tab is lit up purple only when Claude is actually stuck on A: a question it needs answered, something held for A's OK, something only A can do, a failure it can't fix. Never for progress updates, status reports, answers to "is it done?", a finding Claude is already acting on, or work still running in the background. Every piece of text InOut gives Claude about flagging uses the wording in Task 8 (the SessionStart note) or Task 17 (the MCP instructions). Stage 2 flags only through `inout look` and MCP `flag`: the safety net (the small Claude that writes each turn's summary) comes with notes in stage 4.
@@ -528,7 +528,40 @@ Puts `inout hook` and `inout mcp` into Claude Code's user config, beside the flo
 
 ---
 
-### Task 21: The floatterm hands over inside InOut tabs (in `~/.config/nvim`)
+### Task 21: Help as a pop-up you can dock down the right
+
+A asked (3 December) for help to be a pop-up that, once open, can be docked to the right of the window. Start from `internal/app/help.go` as it is on `main` when this task begins (stage 1's full-screen help page: every key from the keymap, then the README's sections, scrolling and `/` search).
+
+**Files:**
+- Modify: `internal/app/help.go`, `internal/layout/layout.go`, `internal/app/model.go` (`tabArea`, `barWidth` users), `internal/app/palette.go` (a "Help" entry), `internal/keys/keys.go` (prefix `?` stays on `help`), `internal/paths/paths.go`
+- Create: `internal/app/appstate.go`
+- Test: `internal/app/help_test.go`, `internal/layout/layout_test.go`
+
+**Interfaces:**
+- Produces:
+  - `layout.TabAreaFor(cols, rows, barCols, panelCols int) (w, h int)`: the one calculation of the tab area, now also taking the docked panel's width off the right. Every caller passes it; the app's `tabArea()` passes the help panel's width when docked, else 0. A change in it goes out as the same resize a window resize sends.
+  - `layout.PanelCols(cols int) int`: 40, or `cols / 3` when that is smaller; 0 below 80 columns.
+  - The help pop-up: opened by the prefix then `?`, the direct key the help action already has, and a palette entry "Help". A box over the tab area (as big as the palette, over `Dim(screen, 0.3)`), titled ` Help `, listing every action grouped and ordered as `Keymap.Popup()` groups the key popup, each with its current binding from the user's keymap (direct key and prefix key), then the README sections stage 1's page shows. Moves with `keys.Nav` (vim moves when vim is on), `/` searches with `n`/`N`. Footer: `d dock · / search · esc close`.
+  - `d` docks it: the box becomes a panel down the right of the window, full height above the strip, nothing dimmed, the tab area narrower by `PanelCols`. Docked, it stays as you work and switch tabs; keys go to the tab as usual and never to the panel. The help action (prefix `?`, its direct key, or the palette) moves focus into the docked panel, where its keys work and the footer reads `d undock · / search · esc close`; `d` there undocks it back to the pop-up, `Esc` closes it either way. Below 80 columns `d` does nothing and the strip says "Too narrow to dock help"; an already docked panel hides until the window is wide enough again.
+  - `appstate.go`: `type appState struct { HelpDocked bool }` saved as JSON at `paths.AppState()` (`<state dir>/app.json`, written tmp then renamed). Loaded when the app starts: if docked, the panel shows (unfocused) from the start. Written when docking changes.
+  - The key popup after the prefix doesn't change.
+
+- [ ] **Step 1: Write the failing tests**
+  - `TestTabAreaForPanel` (layout): 120×30 with a 28-column bar and a 40-column panel gives 52 columns; `PanelCols` for 120, 90 and 79.
+  - `TestHelpListsKeysAsPopupGroups`: groups and their order match `Keymap.Popup()`; a rebound `next-tab` shows its new key.
+  - `TestHelpOpensFromPrefixAndPalette`: prefix then `?`, and palette "Help", each open the pop-up over a dimmed screen.
+  - `TestHelpDock`: `d` docks; a `show` goes out with the tab narrowed by 40; `j` typed afterwards goes to the tab as a `key`; switching tabs keeps the panel; the help action focuses it and `d` undocks; `Esc` closes from both.
+  - `TestHelpDockRemembered`: docking writes `app.json`; a new model with the same state dir starts with the panel docked and unfocused.
+  - `TestHelpVimAndSearch`: `G`, `gg` and `/next-tab` then `n` move inside the panel with vim on; with vim off `j` doesn't move.
+  - `TestHelpTooNarrow`: at 70 columns `d` leaves the pop-up and the strip says "Too narrow to dock help".
+- [ ] **Step 2: Run to fail** - `go test ./internal/layout/... ./internal/app/ -run 'Help|TabAreaFor'`
+- [ ] **Step 3: Implement**
+- [ ] **Step 4: Run to pass** - `go test ./internal/app/... ./internal/layout/...` (goldens for the docked panel at 120×30)
+- [ ] **Step 5: Commit** - `git commit -m "Make help a pop-up that can dock down the right of the window"`
+
+---
+
+### Task 22: The floatterm hands over inside InOut tabs (in `~/.config/nvim`)
 
 A separate repo (AaronMachin/nvim-config), committed and pushed there on its own. Read `~/.config/nvim/CLAUDE.md` first and follow it; tests run with `make test` and must not touch live state.
 
@@ -547,13 +580,13 @@ A separate repo (AaronMachin/nvim-config), committed and pushed there on its own
 
 ---
 
-### Task 22: README, help, trying it, and merging
+### Task 23: README, help, trying it, and merging
 
 **Files:**
-- Modify: `README.md`, `internal/app/help.go` (the help lists keys from the keymap and shows the README, so it picks up new keys and sections)
+- Modify: `README.md` (help reads its sections, so they show in the help pop-up too)
 - Test: `internal/app/help_test.go`
 
-- [ ] **Step 1: README** in A's shared-document voice: what changes when Claude runs in a tab (states, live rows, flag, offers and Found, toasts, notifications, `ctrl+shift+g`, `[` and `]` in copy mode), the commands for Claude (`inout look`, `offer`, `tab new`, `goto`, `notes-path`, `inout mcp`), `inout install-claude`, the new settings (`notify`, `motion`, `tabIcons`, `contextWindows`), that it runs alongside the floatterm, and that Claude's own vim mode is what to use in its prompt box.
+- [ ] **Step 1: README** in A's shared-document voice: what changes when Claude runs in a tab (states, live rows, flag, offers and Found, toasts, notifications, `ctrl+shift+g`, `[` and `]` in copy mode, help as a pop-up you can dock with `d`), the commands for Claude (`inout look`, `offer`, `tab new`, `goto`, `notes-path`, `inout mcp`), `inout install-claude`, the new settings (`notify`, `motion`, `tabIcons`, `contextWindows`), that it runs alongside the floatterm, and that Claude's own vim mode is what to use in its prompt box.
 - [ ] **Step 2: Help test** - `TestHelpListsGoToNeedsYou`; run `go test ./internal/app/ -run Help`.
 - [ ] **Step 3: Run everything** - `make test lint`. Expected: PASS, no vet findings.
 - [ ] **Step 4: Try it by hand** - `make install`, `inout install-claude`, open a Claude tab and: ask it something that needs a permission prompt from another tab (the bar shows `● needs you`, a toast and a notification arrive, `ctrl+shift+g` goes there, a key turns it to working); ask it to run `inout look "test"` (purple, cleared on arrival with the note); `inout offer README.md` and pick View; check the context figure against Claude's own `/context`; in a floatterm tab check `floatterm-look` still lights the floatterm and InOut doesn't move.
