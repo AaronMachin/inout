@@ -89,7 +89,7 @@ func (m *Model) fromServer(msg protocol.Message) {
 			m.pendingNew--
 		}
 		if strings.HasPrefix(msg.ID, "float-") {
-			m.floatRefused()
+			m.floatRefused(msg.ID)
 		}
 	}
 }
@@ -119,6 +119,11 @@ func (m *Model) applyTabs(list []protocol.TabInfo) {
 		}
 	}
 	m.floatsChanged(shownFloat)
+	if m.floatShown && m.focused != "" && !m.isTab(m.focused) {
+		// The tab under the float went: the float hides, and the next
+		// tab gets none.
+		m.hideFloat()
+	}
 	var added []string
 	for _, t := range m.tabs {
 		if !has(old, t.ID) {
@@ -139,6 +144,7 @@ func (m *Model) applyTabs(list []protocol.TabInfo) {
 	}
 	m.askFloat()
 	m.syncShow()
+	m.sendHeld()
 }
 
 // neighbour is the tab to focus after the focused one went from old: the

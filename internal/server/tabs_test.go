@@ -772,14 +772,20 @@ func TestNewFloatOverTheProtocol(t *testing.T) {
 	c.show(float, 60, 15, owner, float)
 	c.next("a screen of the float", func(m protocol.Message) bool { return m.Type == protocol.TypeScreen && m.Tab == float })
 
-	// Asking again makes no second float.
+	// Asking again makes no second float: by the time a tab asked for
+	// after it comes, there is still one.
 	c.send(protocol.Message{Type: protocol.TypeNew, Kind: "shell", FloatOf: owner})
-	time.Sleep(300 * time.Millisecond)
+	c.newTab("command", "sleep", "60")
 	c.mu.Lock()
-	n := len(c.tabs)
+	floats := 0
+	for _, tab := range c.tabs {
+		if tab.FloatOf != "" {
+			floats++
+		}
+	}
 	c.mu.Unlock()
-	if n != 3 {
-		t.Fatalf("%d tabs, want two and one float", n)
+	if floats != 1 {
+		t.Fatalf("%d floats, want one", floats)
 	}
 
 	// The float's shell exits: focus goes back to its owner.
@@ -787,5 +793,54 @@ func TestNewFloatOverTheProtocol(t *testing.T) {
 	s := c.next("a screen that moves focus", func(m protocol.Message) bool { return m.Type == protocol.TypeScreen && m.Focused != "" })
 	if s.Tab != owner || s.Focused != owner {
 		t.Fatalf("screen %+v, want the owner with focus", s)
+	}
+}
+
+func TestTwoNewFloatsAtOnceMakeOne(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	owner, _ := ts.New("command", dir, "", []string{"sleep", "60"})
+	var wg sync.WaitGroup
+	got := make([]string, 2)
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if f, err := ts.NewFloat(owner.Record.ID, dir); err == nil {
+				got[i] = f.Record.ID
+			}
+		}()
+	}
+	wg.Wait()
+	if got[0] == "" || got[0] != got[1] || len(floatsOf(ts)) != 1 {
+		t.Fatalf("floats %v, listed %d", got, len(floatsOf(ts)))
+	}
+}
+
+func TestOwnerClosingWhileItsFloatStartsLeavesNoFloat(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	for range 3 {
+		owner, _ := ts.New("command", dir, "", []string{"sleep", "60"})
+		done := make(chan struct{})
+		go func() { ts.NewFloat(owner.Record.ID, dir); close(done) }()
+		ts.Close(owner.Record.ID)
+		<-done
+		eventually(t, 5*time.Second, "the owner and any float to go", func() bool { return len(ts.List()) == 0 })
+	}
+}
+
+func TestNoSecondFloatWhileOneIsHeldAside(t *testing.T) {
+	dir := setup(t)
+	ts := newTabs(t)
+	owner, _ := ts.New("command", dir, "", []string{"sleep", "60"})
+	ts.mu.Lock()
+	ts.heldAside["f1"] = store.TabRecord{ID: "f1", Kind: "shell", FloatOf: owner.Record.ID}
+	ts.mu.Unlock()
+	if _, err := ts.NewFloat(owner.Record.ID, dir); err == nil {
+		t.Fatal("a second float was made")
+	}
+	if n := len(floatsOf(ts)); n != 0 {
+		t.Fatalf("%d floats listed", n)
 	}
 }

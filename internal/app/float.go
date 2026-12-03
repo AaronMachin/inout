@@ -21,6 +21,12 @@ import (
 // right, its top, and its bottom.
 const floatSidePct, floatTopPct, floatBottomPct = 8, 8, 10
 
+// heldMax is the most bytes of keys and pastes held for a float being made.
+const heldMax = 4 << 10
+
+// floatTooSmall is the strip's notice when the tab area can't fit the box.
+const floatTooSmall = "The window is too small for the floating terminal"
+
 // floatMinRows is the fewest rows the box takes when the tab area has them:
 // its border, its row of floats, a row of terminal and its row of keys.
 const floatMinRows = 5
@@ -78,7 +84,7 @@ func (m *Model) floatRect() (x, y, w, h int) {
 	side, top, bottom := tabW*floatSidePct/100, tabH*floatTopPct/100, tabH*floatBottomPct/100
 	w, h = tabW-2*side, tabH-top-bottom
 	if h < floatMinRows {
-		h = min(floatMinRows, tabH)
+		h = min(floatMinRows, tabH) // floatFits keeps it from showing below that
 		top = (tabH - h) / 2
 	}
 	return m.barWidth() + side, top, w, h
@@ -89,6 +95,12 @@ func (m *Model) floatRect() (x, y, w, h int) {
 func (m *Model) floatInner() (w, h int) {
 	_, _, bw, bh := m.floatRect()
 	return max(bw-2, 1), max(bh-4, 1)
+}
+
+// floatFits reports whether the tab area has room for the box.
+func (m *Model) floatFits() bool {
+	_, tabH := m.tabArea()
+	return tabH >= floatMinRows
 }
 
 // isTab reports whether id is a tab (not a float) the window knows.
@@ -102,11 +114,67 @@ func (m *Model) toggleFloat() {
 	if m.focused == "" {
 		return
 	}
+	if m.floatShown {
+		m.hideFloat()
+		m.syncShow()
+		return
+	}
+	if !m.floatFits() {
+		m.notice = floatTooSmall
+		return
+	}
 	m.leaveCopy()
-	m.floatShown = !m.floatShown
+	m.floatShown = true
 	m.askFloat()
 	m.sendShow()
 }
+
+// hideFloat hides the float and lets go of anything typed for it. Callers
+// send the show.
+func (m *Model) hideFloat() {
+	m.leaveCopy()
+	m.floatShown = false
+	m.dropHeld()
+}
+
+// toTerm sends a key or paste to the focused terminal. While the float is
+// being made it is held, up to heldMax bytes, and sent once the float comes.
+func (m *Model) toTerm(msg protocol.Message) {
+	if id := m.termID(); id != "" {
+		msg.Tab = id
+		m.send(msg)
+		return
+	}
+	if !m.floatShown || m.floatAsked == "" {
+		return
+	}
+	n := len(msg.Text) + 1
+	if msg.Key != nil {
+		n += len(msg.Key.Text)
+	}
+	if m.heldBytes+n > heldMax {
+		m.notice = "The floating terminal is still starting, so typing past 4 KB was dropped"
+		return
+	}
+	m.floatHeld = append(m.floatHeld, msg)
+	m.heldBytes += n
+}
+
+// sendHeld sends what was typed while the float was being made, in order,
+// once it shows.
+func (m *Model) sendHeld() {
+	id := m.shownFloat()
+	if id == "" || len(m.floatHeld) == 0 {
+		return
+	}
+	for _, msg := range m.floatHeld {
+		msg.Tab = id
+		m.send(msg)
+	}
+	m.dropHeld()
+}
+
+func (m *Model) dropHeld() { m.floatHeld, m.heldBytes = nil, 0 }
 
 // askFloat asks the server for the focused tab's float when the float shows
 // and the tab has none, unless it has already been asked.
@@ -115,15 +183,19 @@ func (m *Model) askFloat() {
 		return
 	}
 	m.floatSeq++
-	m.floatAsked = m.focused
-	m.send(protocol.Message{Type: protocol.TypeNew, ID: "float-" + strconv.Itoa(m.floatSeq), Kind: "shell", FloatOf: m.focused})
+	m.floatAsked, m.floatAskID = m.focused, "float-"+strconv.Itoa(m.floatSeq)
+	m.send(protocol.Message{Type: protocol.TypeNew, ID: m.floatAskID, Kind: "shell", FloatOf: m.focused})
 }
 
-// floatRefused deals with the server refusing a float: the float hides.
-func (m *Model) floatRefused() {
+// floatRefused deals with the server refusing the float asked for last
+// (id): the float hides. A refusal of an earlier ask changes nothing.
+func (m *Model) floatRefused(id string) {
+	if id != m.floatAskID || m.floatAsked == "" {
+		return
+	}
 	m.floatAsked = ""
 	if m.floatShown && m.shownFloat() == "" {
-		m.floatShown = false
+		m.hideFloat()
 		m.syncShow()
 	}
 }
@@ -132,7 +204,7 @@ func (m *Model) floatRefused() {
 // that showed (before) has gone, and a float asked for has come.
 func (m *Model) floatsChanged(before string) {
 	if before != "" && !slices.ContainsFunc(m.floats, func(t protocol.TabInfo) bool { return t.ID == before }) {
-		m.floatShown = false
+		m.hideFloat()
 	}
 	if m.floatAsked != "" && (m.floatFor(m.floatAsked) != "" || !m.isTab(m.floatAsked)) {
 		m.floatAsked = ""

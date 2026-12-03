@@ -82,7 +82,10 @@ type Model struct {
 	floats     []protocol.TabInfo // the floating terminals, by order
 	floatShown bool               // the focused tab's float shows over it
 	floatAsked string             // the tab whose float was asked for and hasn't come yet
+	floatAskID string             // the id of that new message
 	floatSeq   int
+	floatHeld  []protocol.Message // keys and pastes typed while the float is being made
+	heldBytes  int
 
 	mode       mode
 	prefixSeq  int  // which prefix press a popup timer belongs to
@@ -160,6 +163,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		if m.floatShown && !m.floatFits() {
+			m.hideFloat()
+			m.notice = floatTooSmall
+		}
 		// The program redraws at the new size, so a frozen or scrolled view is out of date.
 		m.leaveCopy()
 		m.sendShow()
@@ -187,9 +194,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		default: // the tab, or the prefix pending, which the paste cancels
 			m.mode, m.popupShown = modeTab, false
 			m.toLive()
-			if id := m.termID(); id != "" {
-				m.send(protocol.Message{Type: protocol.TypePaste, Tab: id, Text: msg.Content})
-			}
+			m.toTerm(protocol.Message{Type: protocol.TypePaste, Text: msg.Content})
 		}
 	case serverMsg:
 		if msg.gen != m.gen {
@@ -208,6 +213,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.srv, m.link = msg.srv, linkUp
 		m.gen++
 		m.pendingNew, m.floatAsked = 0, ""
+		m.dropHeld()
 		m.leaveCopy()
 		m.pendingCopy = nil
 		m.screens = map[string]*screen{}
@@ -293,6 +299,7 @@ func (m *Model) setFocus(id string) {
 	}
 	m.focused = id
 	m.leaveCopy()
+	m.dropHeld() // typed for another tab's float
 	m.askFloat()
 	m.sendShow()
 }

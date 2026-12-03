@@ -89,8 +89,8 @@ type Tabs struct {
 	closed    bool                       // after DetachAll or CloseAll began: nothing new, no timed saves
 	saveTimer *time.Timer
 
-	startMu sync.Mutex // held while Start brings back one record
-	floatMu sync.Mutex // held while NewFloat finds or makes a float
+	startMu    sync.Mutex             // held while Start brings back one record
+	floatLocks map[string]*sync.Mutex // per owner, held while NewFloat finds or makes its float
 
 	saveMu sync.Mutex   // one write of tabs.json at a time
 	saves  atomic.Int64 // how many saves, for tests
@@ -112,13 +112,14 @@ type Tabs struct {
 // NewTabs makes an empty set of tabs. Start fills it from the saved records.
 func NewTabs(s settings.Settings) *Tabs {
 	return &Tabs{
-		settings:  s,
-		tabs:      map[string]*entry{},
-		pending:   map[string]store.TabRecord{},
-		heldAside: map[string]store.TabRecord{},
-		events:    newEventQueue(),
-		rootOf:    projects.Root,
-		roots:     map[string]string{},
+		settings:   s,
+		tabs:       map[string]*entry{},
+		pending:    map[string]store.TabRecord{},
+		heldAside:  map[string]store.TabRecord{},
+		floatLocks: map[string]*sync.Mutex{},
+		events:     newEventQueue(),
+		rootOf:     projects.Root,
+		roots:      map[string]string{},
 	}
 }
 
@@ -150,10 +151,12 @@ func (ts *Tabs) New(kind, cwd, name string, argv []string) (*Tab, error) {
 }
 
 // NewFloat returns owner's floating terminal, starting one (a shell in cwd)
-// when owner has none. Asks are taken one at a time, so two make one float.
+// when owner has none. Asks for one owner are taken one at a time, so two
+// make one float; asks for different owners don't wait for each other.
 func (ts *Tabs) NewFloat(owner, cwd string) (*Tab, error) {
-	ts.floatMu.Lock()
-	defer ts.floatMu.Unlock()
+	lock := ts.floatLock(owner)
+	lock.Lock()
+	defer lock.Unlock()
 	ts.mu.Lock()
 	o := ts.tabs[owner]
 	if o == nil || o.tab.Record.FloatOf != "" {
@@ -173,12 +176,30 @@ func (ts *Tabs) NewFloat(owner, cwd string) (*Tab, error) {
 			return nil, errors.New("that tab's floating terminal is still being brought back")
 		}
 	}
+	for _, r := range ts.heldAside {
+		if r.FloatOf == owner {
+			ts.mu.Unlock()
+			return nil, errors.New("that tab's floating terminal is running but can't be reached")
+		}
+	}
 	ts.mu.Unlock()
 	tab, err := ts.add(store.TabRecord{ID: newID(), Kind: "shell", Cwd: usableDir(cwd), Argv: ts.shellArgv(), FloatOf: owner})
 	if err == nil && ts.Get(owner) == nil {
 		ts.Close(tab.Record.ID) // the owner closed while it started
 	}
 	return tab, err
+}
+
+// floatLock is the lock NewFloat holds for owner.
+func (ts *Tabs) floatLock(owner string) *sync.Mutex {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	l := ts.floatLocks[owner]
+	if l == nil {
+		l = &sync.Mutex{}
+		ts.floatLocks[owner] = l
+	}
+	return l
 }
 
 // add starts rec's program and lists it, named after its program unless renamed.
@@ -625,6 +646,7 @@ func (ts *Tabs) drop(id string, keepLog bool) {
 	ts.mu.Lock()
 	e := ts.tabs[id]
 	delete(ts.tabs, id)
+	delete(ts.floatLocks, id) // a NewFloat still holding it finds the owner gone
 	ts.mu.Unlock()
 	go ts.Close(id) // its float, if it has one; Close writes to the holder, so never on watch
 	os.Remove(paths.HolderExit(id))

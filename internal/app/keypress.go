@@ -105,12 +105,8 @@ func (m *Model) keepsScroll(k string) bool {
 
 // sendKey sends a key to the focused terminal's program.
 func (m *Model) sendKey(msg tea.KeyPressMsg) {
-	id := m.termID()
-	if id == "" {
-		return
-	}
 	pk := protocol.KeyFrom(uv.Key(msg))
-	m.send(protocol.Message{Type: protocol.TypeKey, Tab: id, Key: &pk})
+	m.toTerm(protocol.Message{Type: protocol.TypeKey, Key: &pk})
 }
 
 // do runs an action on the focused tab.

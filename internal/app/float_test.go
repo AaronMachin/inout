@@ -255,3 +255,127 @@ func TestLineNumbersAndScrollingBackWorkOnTheFloat(t *testing.T) {
 		t.Fatalf("history asked of %q", q.Tab)
 	}
 }
+
+func TestKeysTypedWhileTheFloatStartsReachIt(t *testing.T) {
+	h := start(t, testSettings(t), 120, 30, threeTabs)
+	h.srv.take()
+	h.press(`ctrl+\`, "l", "s", "enter")
+	h.update(tea.PasteMsg{Content: "pasted"})
+	for _, m := range h.srv.take() {
+		if m.Type == protocol.TypeKey || m.Type == protocol.TypePaste {
+			t.Fatalf("sent before the float came: %+v", m)
+		}
+	}
+	h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: withFloats(floatOf("fa", "a", 3))})
+	var got []string
+	showFirst := false
+	for _, m := range h.srv.take() {
+		switch m.Type {
+		case protocol.TypeShow:
+			showFirst = len(got) == 0
+		case protocol.TypeKey:
+			if m.Tab != "fa" {
+				t.Fatalf("key went to %q", m.Tab)
+			}
+			got = append(got, m.Key.Text+string(m.Key.Code))
+		case protocol.TypePaste:
+			if m.Tab != "fa" {
+				t.Fatalf("paste went to %q", m.Tab)
+			}
+			got = append(got, "paste:"+m.Text)
+		}
+	}
+	want := []string{"ll", "ss", string(tea.KeyEnter), "paste:pasted"}
+	if !showFirst || strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("sent %q (show first %v), want %q", got, showFirst, want)
+	}
+}
+
+func TestKeysHeldForAFloatAreDroppedWhenItHides(t *testing.T) {
+	h := start(t, testSettings(t), 120, 30, threeTabs)
+	h.press(`ctrl+\`, "l", `ctrl+\`)
+	h.srv.take()
+	h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: withFloats(floatOf("fa", "a", 3))})
+	h.srv.none(t, protocol.TypeKey)
+}
+
+func TestKeysHeldForAFloatAreCapped(t *testing.T) {
+	h := start(t, testSettings(t), 120, 30, threeTabs)
+	h.press(`ctrl+\`, "l")
+	h.update(tea.PasteMsg{Content: strings.Repeat("x", 5000)})
+	if !strings.Contains(h.plain(), "dropped") {
+		t.Fatalf("no strip message:\n%s", h.plain())
+	}
+	h.press("s")
+	h.srv.take()
+	h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: withFloats(floatOf("fa", "a", 3))})
+	var keys []string
+	for _, m := range h.srv.take() {
+		if m.Type == protocol.TypePaste {
+			t.Fatal("the paste past the limit was sent")
+		}
+		if m.Type == protocol.TypeKey {
+			keys = append(keys, m.Key.Text)
+		}
+	}
+	if strings.Join(keys, "") != "ls" {
+		t.Fatalf("keys %q", keys)
+	}
+}
+
+func TestClosingTheOwnerWithItsFloatShowingHidesIt(t *testing.T) {
+	for _, floatFirst := range []bool{true, false} {
+		h := start(t, testSettings(t), 120, 30, threeTabs)
+		openFloat(t, h)
+		withoutA := threeTabs[1:3:3]
+		if floatFirst {
+			h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: threeTabs})
+		} else {
+			h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: append(withoutA, floatOf("fa", "a", 3))})
+		}
+		h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: withoutA})
+		if h.m.floatShown || h.m.focused != "b" {
+			t.Fatalf("float first %v: shown %v, focused %q", floatFirst, h.m.floatShown, h.m.focused)
+		}
+		h.srv.none(t, protocol.TypeNew)
+	}
+}
+
+func TestARefusalOnlyCancelsItsOwnAsk(t *testing.T) {
+	h := start(t, testSettings(t), 120, 30, threeTabs)
+	h.srv.take()
+	h.press(`ctrl+\`)
+	first := h.srv.last(t, protocol.TypeNew)
+	h.press("ctrl+shift+n")
+	second := h.srv.last(t, protocol.TypeNew)
+	h.server(protocol.Message{Type: protocol.TypeError, ID: first.ID, Text: "no"})
+	if !h.m.floatShown {
+		t.Fatal("an old refusal hid the float")
+	}
+	h.server(protocol.Message{Type: protocol.TypeError, ID: second.ID, Text: "no"})
+	if h.m.floatShown {
+		t.Fatal("its own refusal didn't hide it")
+	}
+}
+
+func TestNoFloatInATinyWindow(t *testing.T) {
+	h := start(t, testSettings(t), 40, 5, threeTabs)
+	h.srv.take()
+	h.press(`ctrl+\`)
+	h.srv.none(t, protocol.TypeNew)
+	if h.m.floatShown || !strings.Contains(h.plain(), "too small") {
+		t.Fatalf("shown %v:\n%s", h.m.floatShown, h.plain())
+	}
+	// Shrinking the window while it shows hides it.
+	h = start(t, testSettings(t), 40, 8, threeTabs)
+	openFloat(t, h)
+	h.update(tea.WindowSizeMsg{Width: 40, Height: 5})
+	if h.m.floatShown {
+		t.Fatal("still shown in a tiny window")
+	}
+	for i, r := range h.view() {
+		if i < 4 && strings.Contains(ansi.Strip(r), "hide") {
+			t.Fatalf("box drawn:\n%s", h.plain())
+		}
+	}
+}
