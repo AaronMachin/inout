@@ -1,10 +1,12 @@
 package term
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -318,8 +320,8 @@ func TestInfo(t *testing.T) {
 	sock := startHolder(t, 80, 24, "/bin/sh")
 	tm, _ := attach(t, sock, 80, 24, store.Modes{})
 	waitFor(t, tm, 2*time.Second, "the prompt", screenHas(tm, "$"))
-	// The holder runs ps and lsof, which can miss the 1 s timeout on a busy
-	// machine; a missed answer isn't cached, so ask again.
+	// A busy machine can still make the first answer miss the 1 s wait; it
+	// is kept when it comes, so ask again.
 	var pid int
 	var name, cwd string
 	for deadline := time.Now().Add(10 * time.Second); pid == 0 && time.Now().Before(deadline); {
@@ -327,6 +329,65 @@ func TestInfo(t *testing.T) {
 	}
 	if pid <= 0 || name != "sh" || cwd == "" {
 		t.Fatalf("Info() = %d, %q, %q; want the shell's pid, sh and its folder", pid, name, cwd)
+	}
+}
+
+// slowHolder listens on a short temp socket as a holder whose Info answers
+// take delay. It returns the socket path.
+func slowHolder(t *testing.T, delay time.Duration) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "io")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "h.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		nc, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer nc.Close()
+		var wmu sync.Mutex
+		send := func(typ byte, p []byte) {
+			wmu.Lock()
+			defer wmu.Unlock()
+			holder.WriteFrame(nc, typ, p)
+		}
+		send(holder.Hello, []byte(`{"version":1,"pid":41,"started":"2026-12-03T10:00:00Z","wrapped":false}`))
+		send(holder.Output, nil)
+		for {
+			typ, _, err := holder.ReadFrame(nc)
+			if err != nil {
+				return
+			}
+			if typ == holder.InfoRequest {
+				go func() {
+					time.Sleep(delay)
+					send(holder.Info, []byte(`{"pid":42,"name":"sleep","cwd":"/tmp"}`))
+				}()
+			}
+		}
+	}()
+	return sock
+}
+
+// An answer that comes after Info stopped waiting is still kept, so a holder
+// slower than the timeout is never stuck reporting nothing.
+func TestInfoKeepsAnAnswerThatCameLate(t *testing.T) {
+	sock := slowHolder(t, infoTimeout+500*time.Millisecond)
+	tm, _ := attach(t, sock, 80, 24, store.Modes{})
+	if pid, _, _ := tm.Info(); pid != 0 {
+		t.Fatalf("Info() pid %d before any answer came, want 0", pid)
+	}
+	time.Sleep(time.Second)
+	if pid, name, cwd := tm.Info(); pid != 42 || name != "sleep" || cwd != "/tmp" {
+		t.Fatalf("Info() = %d, %q, %q after the late answer came; want 42, sleep, /tmp", pid, name, cwd)
 	}
 }
 

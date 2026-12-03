@@ -3,10 +3,12 @@ package holder
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -322,6 +324,54 @@ func TestInfo(t *testing.T) {
 	}, "sleep to be in the foreground")
 	if info.Cwd != want || info.PID == c.Hello().PID {
 		t.Fatalf("info %+v, want sleep's own process group in %s", info, want)
+	}
+}
+
+// Info is answered straight away, without running ps or lsof, so a server
+// asking several holders at once gets every answer inside its timeout.
+func TestInfoIsQuick(t *testing.T) {
+	dir := shortDir(t)
+	r := start(t, dir, "sh")
+	c := dial(t, r.opts.Socket)
+	want, _ := filepath.EvalSymlinks(dir)
+	for range 5 {
+		at := time.Now()
+		info := requestInfo(t, c)
+		if took := time.Since(at); took > 100*time.Millisecond {
+			t.Fatalf("info took %v, want well under 100ms", took)
+		}
+		if info.Name != "sh" || info.Cwd != want {
+			t.Fatalf("info %+v, want sh in %s", info, want)
+		}
+	}
+}
+
+// When the kernel can't say a process's folder, lsof is run for it, but one
+// at a time, and its answer is reused rather than asked for again.
+func TestFolderFallsBackToOneLsofAtATime(t *testing.T) {
+	oldProc, oldLsof := procCwd, lsofCwd
+	t.Cleanup(func() { procCwd, lsofCwd = oldProc, oldLsof })
+	procCwd = func(int) (string, error) { return "", errors.New("no answer") }
+	var runs atomic.Int32
+	release := make(chan struct{})
+	lsofCwd = func(pid int) string {
+		runs.Add(1)
+		<-release
+		return "/folder"
+	}
+	var cc cwdCache
+	first := make(chan string)
+	go func() { first <- cc.of(7) }()
+	waitFor(t, func() bool { return runs.Load() == 1 }, "lsof to start")
+	if got := cc.of(7); got != "" {
+		t.Fatalf("folder while lsof runs = %q, want none yet", got)
+	}
+	close(release)
+	if got := <-first; got != "/folder" {
+		t.Fatalf("folder from lsof = %q", got)
+	}
+	if got := cc.of(7); got != "/folder" || runs.Load() != 1 {
+		t.Fatalf("folder asked again = %q after %d lsof runs, want /folder from the one run", got, runs.Load())
 	}
 }
 

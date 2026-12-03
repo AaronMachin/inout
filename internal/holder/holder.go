@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +50,8 @@ type holder struct {
 	client *client
 	exited bool
 	newest uint64 // seq of the newest connection that has attached
+
+	cwds cwdCache
 }
 
 type client struct {
@@ -312,7 +313,9 @@ func (h *holder) hangup() {
 	}
 }
 
-// info describes the pty's foreground process: its pid, command name and folder.
+// info describes the pty's foreground process: its pid, command name and
+// folder. The pid comes from the pty and the name and folder from the
+// kernel, so it answers at once; see procinfo_darwin.go.
 func (h *holder) info() []byte {
 	pid, err := unix.IoctlGetInt(int(h.ptmx.Fd()), unix.TIOCGPGRP)
 	if err != nil || pid <= 0 {
@@ -324,16 +327,66 @@ func (h *holder) info() []byte {
 		Cwd  string `json:"cwd"`
 	}
 	info.PID = pid
-	if out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output(); err == nil {
-		info.Name = strings.TrimPrefix(filepath.Base(strings.TrimSpace(string(out))), "-")
-	}
-	if out, err := exec.Command("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output(); err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			if strings.HasPrefix(line, "n") {
-				info.Cwd = line[1:]
-			}
-		}
-	}
+	info.Name = strings.TrimPrefix(processName(pid), "-")
+	info.Cwd = h.cwds.of(pid)
 	b, _ := json.Marshal(info)
 	return b
+}
+
+// lsofEvery is how long a folder found by lsof is reused for the same pid.
+const lsofEvery = 10 * time.Second
+
+// cwdCache finds a process's folder. It asks the kernel, and only when that
+// fails runs lsof, which takes about half a second and slows every other
+// lsof running at the time: one at a time per holder, reused for lsofEvery.
+type cwdCache struct {
+	mu      sync.Mutex
+	pid     int
+	cwd     string
+	at      time.Time
+	running bool
+}
+
+// procCwd and lsofCwd are variables so tests can stand in for them.
+var (
+	procCwd = processCwd
+	lsofCwd = lsofProcessCwd
+)
+
+// of is pid's folder, or "" when it isn't known yet. While lsof runs for
+// another request, it answers with what it last found for pid.
+func (cc *cwdCache) of(pid int) string {
+	if cwd, err := procCwd(pid); err == nil {
+		return cwd
+	}
+	cc.mu.Lock()
+	known := ""
+	if cc.pid == pid {
+		known = cc.cwd
+	}
+	if cc.running || (cc.pid == pid && time.Since(cc.at) < lsofEvery) {
+		cc.mu.Unlock()
+		return known
+	}
+	cc.running = true
+	cc.mu.Unlock()
+	cwd := lsofCwd(pid)
+	cc.mu.Lock()
+	cc.pid, cc.cwd, cc.at, cc.running = pid, cwd, time.Now(), false
+	cc.mu.Unlock()
+	return cwd
+}
+
+func lsofProcessCwd(pid int) string {
+	out, err := exec.Command("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output()
+	if err != nil {
+		return ""
+	}
+	cwd := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "n") {
+			cwd = line[1:]
+		}
+	}
+	return cwd
 }

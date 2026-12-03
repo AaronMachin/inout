@@ -25,6 +25,10 @@ const infoTimeout = time.Second
 // the server's 2 s refresh, so each refresh gets a fresh answer.
 const infoMaxAge = 1800 * time.Millisecond
 
+// infoGiveUp is how long a request goes unanswered before Info asks again.
+// Until then a slow holder isn't sent more requests to fall behind on.
+const infoGiveUp = 10 * time.Second
+
 // wheelLines is how many arrow keys one wheel notch sends on the alternate screen.
 const wheelLines = 3
 
@@ -48,10 +52,12 @@ type Term struct {
 	detaching atomic.Bool   // Detach was called, so the connection ending isn't the holder dying
 	done      chan struct{} // closed when readFrames returns
 
-	infoMu   sync.Mutex
-	infoCh   chan []byte
-	info     holderInfo
-	infoTime time.Time
+	infoMu    sync.Mutex
+	info      holderInfo
+	infoTime  time.Time     // when the newest answer came, zero before the first
+	infoAsked time.Time     // when the last request went, zero before the first
+	infoAge   time.Time     // what the newest answer is aged from (see keepInfo)
+	infoNew   chan struct{} // closed, and replaced, when an answer comes
 }
 
 type holderInfo struct {
@@ -105,7 +111,7 @@ func newTerm(cols, rows, scrollback int, m store.Modes, send func([]byte)) *Term
 		exited:   make(chan int, 1),
 		detached: make(chan struct{}),
 		done:     make(chan struct{}),
-		infoCh:   make(chan []byte, 1),
+		infoNew:  make(chan struct{}),
 	}
 	if scrollback > 0 {
 		t.emu.SetScrollbackSize(scrollback)
@@ -150,10 +156,7 @@ func (t *Term) readFrames(kittyAfterReplay []int) {
 			}
 			replayed = true
 		case holder.Info:
-			select {
-			case t.infoCh <- f.Payload:
-			default:
-			}
+			t.keepInfo(f.Payload)
 		case holder.Exit:
 			var e struct {
 				Code int `json:"code"`
@@ -429,34 +432,51 @@ func continues(l uv.Line, width int) bool {
 	return false
 }
 
-// Info asks the holder for the foreground process's pid, name and folder.
-// Answers are reused for 2 seconds; with no answer in 1 second it returns
-// the last one it had.
+// Info is the foreground process's pid, name and folder, from the holder's
+// newest answer. An answer is reused for infoMaxAge; when it is older, Info
+// asks again and waits up to infoTimeout for the answer. An answer that comes
+// after that is still kept, for the next call, so a holder that is slow to
+// answer is late rather than never heard.
 func (t *Term) Info() (pid int, name, cwd string) {
 	t.infoMu.Lock()
-	defer t.infoMu.Unlock()
-	if t.conn == nil || time.Since(t.infoTime) < infoMaxAge {
+	if t.conn == nil || (!t.infoTime.IsZero() && time.Since(t.infoAge) < infoMaxAge) {
+		defer t.infoMu.Unlock()
 		return t.info.PID, t.info.Name, t.info.Cwd
 	}
-	select {
-	case <-t.infoCh: // a late answer to an earlier request
-	default:
+	waiting := t.infoAsked.After(t.infoTime) && time.Since(t.infoAsked) < infoGiveUp
+	if !waiting {
+		t.infoAsked = time.Now()
 	}
-	asked := time.Now()
-	if t.conn.Send(holder.InfoRequest, nil) == nil {
+	answered := t.infoNew
+	t.infoMu.Unlock()
+	if waiting || t.conn.Send(holder.InfoRequest, nil) == nil {
 		select {
-		case p := <-t.infoCh:
-			var info holderInfo
-			if json.Unmarshal(p, &info) == nil {
-				// Aged from when it was asked for: the holder can take most
-				// of a second to answer (it runs ps and lsof), and a refresh
-				// every 2 s should always get a fresh answer.
-				t.info, t.infoTime = info, asked
-			}
+		case <-answered:
 		case <-time.After(infoTimeout):
 		}
 	}
+	t.infoMu.Lock()
+	defer t.infoMu.Unlock()
 	return t.info.PID, t.info.Name, t.info.Cwd
+}
+
+// keepInfo stores an answer from the holder, whenever it comes, and wakes
+// any Info waiting for one. The answer is aged from when it was asked for,
+// so one that took a while still leaves the next 2 s refresh asking again.
+func (t *Term) keepInfo(p []byte) {
+	var info holderInfo
+	if json.Unmarshal(p, &info) != nil {
+		return
+	}
+	t.infoMu.Lock()
+	now := time.Now()
+	t.info, t.infoTime, t.infoAge = info, now, now
+	if !t.infoAsked.IsZero() {
+		t.infoAge = t.infoAsked
+	}
+	close(t.infoNew)
+	t.infoNew = make(chan struct{})
+	t.infoMu.Unlock()
 }
 
 // ProgramPID is the pid of the program the holder started, or 0 when the

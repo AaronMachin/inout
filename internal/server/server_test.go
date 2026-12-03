@@ -845,6 +845,36 @@ func TestRunningFollowsTheForegroundProgram(t *testing.T) {
 	}
 }
 
+// TestSeveralTabsAllShowRunning: four shells each running sleep are all
+// listed as running. Every tab asks its holder at the same refresh, so the
+// answers must not slow each other past the server's wait.
+func TestSeveralTabsAllShowRunning(t *testing.T) {
+	dir := setup(t)
+	runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	var ids []string
+	for range 4 {
+		ids = append(ids, c.newTab("shell"))
+	}
+	c.show(ids[0], 80, 24, ids...)
+	for _, id := range ids {
+		c.typeText(id, "sleep 30\r")
+	}
+	c.next("every tab running sleep", func(m protocol.Message) bool {
+		if m.Type != protocol.TypeTabs {
+			return false
+		}
+		running := 0
+		for _, tab := range m.Tabs {
+			if tab.Running && tab.Name == "sleep" {
+				running++
+			}
+		}
+		return running == len(ids)
+	})
+}
+
 // Screens say where they sit among the tab's lines, and history is asked
 // for by line number, which still names the same line once the 1000-line
 // history is full and lines drop off its top.
