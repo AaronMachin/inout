@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -127,6 +128,30 @@ func (m *Model) toggleFloat() {
 	m.floatShown = true
 	m.askFloat()
 	m.sendShow()
+}
+
+// closeFloat closes the float that shows, asking first when something runs
+// in it, and hides it. The tab under it stays.
+func (m *Model) closeFloat() {
+	id := m.shownFloat()
+	i := slices.IndexFunc(m.floats, func(t protocol.TabInfo) bool { return t.ID == id })
+	close := func() tea.Cmd {
+		m.send(protocol.Message{Type: protocol.TypeClose, Tab: id})
+		if m.shownFloat() == id {
+			m.hideFloat()
+			m.syncShow()
+		}
+		return nil
+	}
+	if !m.floats[i].Running {
+		close()
+		return
+	}
+	label := "⌗"
+	if at := m.focusedIndex(); at >= 0 {
+		label += " " + strconv.Itoa(at+1) + " " + m.tabs[at].Name
+	}
+	m.ask("Close "+label+"? y/n", modeTab, close)
 }
 
 // hideFloat hides the float and lets go of anything typed for it. Callers

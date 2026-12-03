@@ -379,3 +379,43 @@ func TestNoFloatInATinyWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestCloseTabWithTheFloatShowingClosesTheFloat(t *testing.T) {
+	h := start(t, testSettings(t), 120, 30, threeTabs)
+	openFloat(t, h)
+	h.srv.take()
+	h.press("ctrl+space", "x")
+	if c := h.srv.last(t, protocol.TypeClose); c.Tab != "fa" {
+		t.Fatalf("closed %q, want the float", c.Tab)
+	}
+	if h.m.floatShown || h.m.focused != "a" {
+		t.Fatalf("shown %v, focused %q", h.m.floatShown, h.m.focused)
+	}
+
+	// Something running in it: asked first.
+	busy := floatOf("fa", "a", 3)
+	busy.Running = true
+	h = start(t, testSettings(t), 120, 30, threeTabs)
+	openFloat(t, h)
+	h.server(protocol.Message{Type: protocol.TypeTabs, Tabs: withFloats(busy)})
+	h.srv.take()
+	h.press("ctrl+space", "x")
+	h.srv.none(t, protocol.TypeClose)
+	if !strings.Contains(h.plain(), "Close ⌗ 1 zsh? y/n") {
+		t.Fatalf("no question:\n%s", h.plain())
+	}
+	h.press("y")
+	if c := h.srv.last(t, protocol.TypeClose); c.Tab != "fa" {
+		t.Fatalf("closed %q", c.Tab)
+	}
+}
+
+func TestTabBarCloseWithTheFloatShowingClosesTheTab(t *testing.T) {
+	h := start(t, testSettings(t), 120, 30, threeTabs)
+	openFloat(t, h)
+	h.srv.take()
+	h.press("ctrl+shift+b", "x") // tab a is idle, so it closes without asking
+	if c := h.srv.last(t, protocol.TypeClose); c.Tab != "a" {
+		t.Fatalf("closed %q, want the tab", c.Tab)
+	}
+}

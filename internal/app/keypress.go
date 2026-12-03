@@ -139,6 +139,10 @@ func (m *Model) do(a keys.Action) tea.Cmd {
 	case keys.MoveTabEarlier, keys.MoveTabLater:
 		m.moveTab(at, a == keys.MoveTabLater)
 	case keys.CloseTab:
+		if m.shownFloat() != "" {
+			m.closeFloat()
+			return nil
+		}
 		m.closeTab(at, modeTab)
 	case keys.RenameTab:
 		m.renameTab(at, modeTab)
