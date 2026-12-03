@@ -17,6 +17,11 @@ type HelloInfo struct {
 	// output: the ring has dropped its oldest bytes. Nil means the holder
 	// didn't say, which a server must treat as wrapped.
 	Wrapped *bool `json:"wrapped,omitempty"`
+	// Cols and Rows are the pty's size when the server connected, so the
+	// server can rebuild the screen at the size the program drew for. Zero
+	// means the holder didn't say.
+	Cols int `json:"cols,omitempty"`
+	Rows int `json:"rows,omitempty"`
 }
 
 // Frame is one message from the holder.

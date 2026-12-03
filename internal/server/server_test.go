@@ -314,6 +314,42 @@ func TestRestartKeepsProgramAndHistory(t *testing.T) {
 	}
 }
 
+// TestRestartKeepsTheTabsSize: a tab shown at 120 columns keeps its 100
+// character line on one row after a restart. The new server has to build the
+// tab's screen at the pty's size: the window shows it at that same size, so
+// the program gets no SIGWINCH and never redraws.
+func TestRestartKeepsTheTabsSize(t *testing.T) {
+	dir := setup(t)
+	srv := runServer(t, dir)
+	c := dial(t)
+	c.hello()
+	id := c.newTab("command", "sh", "-c", "echo ready; read x; printf '%0100d\\n' 0; echo done; sleep 30")
+	c.show(id, 120, 30, id)
+	c.waitScreen(id, "ready", func(rows []string) bool { return hasRow(rows, "ready") })
+	c.typeText(id, "\r")
+	zeros := strings.Repeat("0", 100)
+	unsplit := func(rows []string) bool {
+		for i, r := range rows {
+			if strings.TrimSpace(r) == zeros {
+				return i+1 < len(rows) && strings.TrimSpace(rows[i+1]) == "done"
+			}
+		}
+		return false
+	}
+	c.waitScreen(id, "the 100 zeros on one row", unsplit)
+	c.send(protocol.Message{Type: protocol.TypeRestart})
+	waitRun(t, srv)
+
+	runServer(t, dir)
+	c = dial(t)
+	c.hello()
+	c.show(id, 120, 30, id)
+	c.waitScreen(id, "done after the restart", func(rows []string) bool { return hasRow(rows, "done") })
+	if rows := c.screenText(id); !unsplit(rows) {
+		t.Fatalf("after the restart the line is split:\n%s", strings.Join(rows, "\n"))
+	}
+}
+
 func plainTexts(lines []protocol.PlainLine) []string {
 	var out []string
 	for _, l := range lines {

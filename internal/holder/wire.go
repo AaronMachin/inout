@@ -13,7 +13,7 @@ const WireVersion = 1
 
 // Frame types, holder to server.
 const (
-	Hello  byte = 1 // JSON {"version","pid","started"}
+	Hello  byte = 1 // JSON {"version","pid","started","wrapped","cols","rows"}
 	Output byte = 2 // raw bytes from the program
 	Info   byte = 3 // JSON {"pid","name","cwd"} of the foreground process
 	Exit   byte = 4 // JSON {"code"}

@@ -201,6 +201,28 @@ func TestInputAndResize(t *testing.T) {
 	readUntil(t, c, "12 50")
 }
 
+// A server that connects after a resize is told the pty's size, so it can
+// rebuild the screen at the size the program drew for.
+func TestHelloSaysThePtySize(t *testing.T) {
+	r := start(t, "", "sh")
+	c := dial(t, r.opts.Socket)
+	if h := c.Hello(); h.Cols != 80 || h.Rows != 24 {
+		t.Fatalf("hello %+v, want 80x24", h)
+	}
+	size, _ := json.Marshal(map[string]int{"cols": 120, "rows": 30})
+	if err := c.Send(Resize, size); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Send(Input, []byte("stty size\r")); err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, c, "30 120")
+	c = dial(t, r.opts.Socket)
+	if h := c.Hello(); h.Cols != 120 || h.Rows != 30 {
+		t.Fatalf("hello after a resize %+v, want 120x30", h)
+	}
+}
+
 func TestProgramEnvironment(t *testing.T) {
 	r := start(t, "", "sh", "-c", `echo "[$TERM][$COLORTERM][$HOME][$INOUT_TAB_ID][$INOUT_SOCKET]"; sleep 5`)
 	c := dial(t, r.opts.Socket)

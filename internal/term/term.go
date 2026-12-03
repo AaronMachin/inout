@@ -70,7 +70,15 @@ type holderInfo struct {
 // set them: the alternate screen and mouse modes from m go in before the
 // replay, and the kitty stack is overwritten with m's snapshot after it,
 // so a push that is still in the replay isn't stacked on top of the saved one.
+//
+// The screen is built at the pty's size when the holder says what it is, and
+// at cols by rows otherwise: the replay was drawn for the pty's size, and a
+// window that then shows the tab at that size sends the program no resize,
+// so it never redraws.
 func Attach(c *holder.Conn, cols, rows, scrollback int, m store.Modes) *Term {
+	if h := c.Hello(); h.Cols > 0 && h.Rows > 0 {
+		cols, rows = h.Cols, h.Rows
+	}
 	wrapped := c.Hello().Wrapped == nil || *c.Hello().Wrapped
 	var kittyAfterReplay []int
 	if wrapped {

@@ -230,6 +230,9 @@ func (h *holder) attach(nc net.Conn, seq uint64) {
 	hello := h.hello
 	wrapped := h.ring.Wrapped()
 	hello.Wrapped = &wrapped
+	if sz, err := pty.GetsizeFull(h.ptmx); err == nil {
+		hello.Cols, hello.Rows = int(sz.Cols), int(sz.Rows)
+	}
 	c.wmu.Lock()
 	h.mu.Unlock()
 	if old != nil {
