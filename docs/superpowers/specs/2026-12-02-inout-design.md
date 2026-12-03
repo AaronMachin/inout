@@ -118,11 +118,18 @@ My calls, so A's notes and habits keep working on day one:
 | `new_tab` | Opens a Claude, shell or command tab, under this one by default, in a folder, with a first prompt for Claude |
 | `goto_tab` | Switches A's window to a tab |
 | `rename_tab` | Renames this tab |
+| `close_tab` | Closes a tab this session opened (never one it didn't) |
 | `read_tab` | The last lines of a tab's screen and scrollback as plain text |
 | `send_to_tab` | Types text into another tab (for example, runs the tests in a shell tab and reads the result back with `read_tab`) |
 | `notes_path` | Where this tab's notes file lives |
 
 The commands stay for the hooks and scripts. Which tabs `read_tab` and `send_to_tab` may touch is A's call (see Open Questions). Which Go MCP library to use is left to the builder.
+- **Claude keeps its own tabs tidy.** A asked (3 December) that agents organise themselves in InOut, in a way that feels natural and isn't hectic. The MCP server's instructions tell Claude how, so every session behaves the same without A setting it up:
+  - Tabs it opens for its own work (a shell to run tests, a helper Claude) go under its tab, so a piece of work and its helpers sit together and fold away together (parent and child tabs arrive in stage 3; until then they open next to it).
+  - It names its tab from what it's working on in a few words, and renames it only when the work changes, not every turn.
+  - It closes tabs it opened once their work is done and nothing in them needs A.
+  - It never moves, renames or closes a tab it didn't open, never rearranges what A arranged, and never switches A's window unless A asked to be taken somewhere.
+  - Project headings and colours come from InOut, not from Claude.
 - **Running alongside the floatterm.** InOut reads the floatterm's saved tab sets (`~/.local/share/nvim/floatterm-tabs/`) and shows any session listed there as "open in the floatterm" rather than offering to reopen it, so two Claudes don't end up in one conversation. It isn't watertight: a session the floatterm opened since its last save slips through. While both tools run, both will rewrite a shared session's summary file, which is accepted until A switches over. Asks history (`~/.local/share/nvim/floatterm-asks.json`) is read once on first start. Saved tab sets aren't carried over.
 - **Same settings, new file.** `~/.config/inout/settings.json` with the floatterm's settings that still apply (marks, Asks' hours, Claude notes model, tab icons and so on) plus the view and edit commands.
 
